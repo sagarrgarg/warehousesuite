@@ -26,6 +26,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from warehousesuite.compat import is_scrap_item_row
+
 
 def validate_continuous_manufacturing(doc, method=None):
 	"""Entry point called from hooks.py for Stock Entry.validate."""
@@ -63,7 +65,7 @@ def _validate_consumption_entry(doc, wo):
 
 	seen_in_this_entry = set()
 	for row in doc.items:
-		if cint(row.is_finished_item) or cint(row.is_scrap_item):
+		if cint(row.is_finished_item) or cint(is_scrap_item_row(row)):
 			continue
 
 		item_code = row.item_code
@@ -111,7 +113,9 @@ def _validate_continuous_finish(doc, wo):
 	# rows (all rows are FG / scrap). Batch-Manufacture entries (old flow) carry
 	# raw rows and are out of scope for these checks.
 	component_rows = [
-		r for r in doc.items if r.s_warehouse and not cint(r.is_finished_item) and not cint(r.is_scrap_item)
+		r
+		for r in doc.items
+		if r.s_warehouse and not cint(r.is_finished_item) and not cint(is_scrap_item_row(r))
 	]
 	if component_rows:
 		# Not a continuous-finish — this is a batch-style Manufacture, leave it
