@@ -25,8 +25,9 @@ frappe.ui.form.on("POW Stock Concern", {
                             changeStatusToResolve(frm, "Resolve Will Receive");
                         }, __("Actions"));
                         
+                        // Status value must match the doctype options / server transitions.
                         frm.add_custom_button(__("Resolve Will Revert"), function() {
-                            changeStatusToResolve(frm, "Resolve Will Revert");
+                            changeStatusToResolve(frm, "Resolve Reverted");
                         }, __("Actions"));
                     } else {
                         // Show specific message based on user role
@@ -62,18 +63,19 @@ frappe.ui.form.on("POW Stock Concern", {
         if (frm.doc.docstatus === 1) {
             const statusColors = {
                 "Open": "orange",
-                "Resolve Will Receive": "green", 
-                "Resolve Will Revert": "red"
+                "Resolve Will Receive": "green",
+                "Resolve Reverted": "red",
+                "Resolve Partial": "yellow"
             };
             
             const statusColor = statusColors[frm.doc.status] || "blue";
-            frm.dashboard.set_indicator(frm.doc.status, statusColor);
+            frm.page.set_indicator(__(frm.doc.status), statusColor);
         }
     },
     
     status(frm) {
         // Auto-update resolved fields when status changes
-        if (frm.doc.status === "Resolve Will Receive" || frm.doc.status === "Resolve Will Revert") {
+        if (frm.doc.status === "Resolve Will Receive" || frm.doc.status === "Resolve Reverted") {
             if (!frm.doc.resolved_by) {
                 frm.set_value("resolved_by", frappe.session.user);
             }
@@ -96,7 +98,7 @@ async function changeStatusToResolve(frm, newStatus) {
         }
         
         // Show loading state
-        frm.dashboard.add_indicator(__("Updating status..."), "blue");
+        frm.dashboard.set_headline(__("Updating status..."), "blue");
         
         // Call the API to update status
         const result = await frappe.call({
@@ -149,7 +151,7 @@ async function changeStatusToResolve(frm, newStatus) {
         });
     } finally {
         // Remove loading indicator
-        frm.dashboard.clear_indicator();
+        frm.dashboard.clear_headline();
                 }
             }
 

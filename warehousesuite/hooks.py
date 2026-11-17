@@ -14,7 +14,7 @@ website_route_rules = [
 add_to_apps_screen = [
 	{
 		"name": "warehousesuite",
-		"logo": "/assets/warehousesuite/images/logo.png",
+		"logo": "/assets/warehousesuite/pow/icon.svg",
 		"title": "WarehouseSuite",
 		"route": "/pow",
 	}
