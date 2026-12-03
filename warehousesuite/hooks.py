@@ -164,6 +164,10 @@ doc_events = {
 		"validate": [
 			"warehousesuite.warehousesuite.overrides.auto_transit_validation.auto_set_transit_for_material_transfer",
 			"warehousesuite.warehousesuite.overrides.continuous_mfg_validation.validate_continuous_manufacturing",
+			"warehousesuite.warehousesuite.overrides.stock_entry_sop_guard.validate_stock_entry_sop",
+		],
+		"before_submit": [
+			"warehousesuite.warehousesuite.overrides.stock_entry_sop_guard.validate_stock_entry_sop",
 		],
 		"on_submit": [
 			"warehousesuite.warehousesuite.overrides.value_difference_validation.validate_value_difference",

@@ -102,7 +102,7 @@ interface Props { open: boolean; onClose: () => void; warehouses: ProfileWarehou
 export default function StockCountModal({ open, onClose, warehouses, powProfileName }: Props) {
 	const company = useCompany()
 
-	const allWarehouseObjs = [...warehouses.source_warehouses, ...warehouses.target_warehouses]
+	const allWarehouseObjs = warehouses.source_warehouses
 	const seen = new Set<string>()
 	const allWarehouses = allWarehouseObjs.filter(w => { if (seen.has(w.warehouse)) return false; seen.add(w.warehouse); return true })
 
@@ -142,7 +142,7 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 
 	const { data: draftCheck, mutate: mutateDraftCheck, error: draftCheckError } = useFrappeGetCall<{ message: { has_draft: boolean; draft_info: { name: string } | null } }>(
 		API.checkExistingDraft,
-		warehouse ? { warehouse, session_name: SESSION_NAME } : undefined,
+		warehouse ? { warehouse, session_name: SESSION_NAME, pow_profile: powProfileName ?? undefined } : undefined,
 		warehouse ? undefined : null,
 	)
 	const itemsFetchErrorText = warehouse && itemsFetchError ? formatPowFetchError(itemsFetchError, 'Could not load items') : null

@@ -217,6 +217,7 @@ export default function WorkOrderDetailModal({
         wo_name: wo.name,
         wo_item_name: item.name,
         substitute_item_code: altCode,
+        pow_profile: powProfileName ?? undefined,
       })
       toast.success(`Updated ${item.item_code} to ${altCode}`)
       await loadWO()
@@ -225,7 +226,7 @@ export default function WorkOrderDetailModal({
     } finally {
       setSwappingRow(null)
     }
-  }, [setWOItemSubstitute, wo, loadWO])
+  }, [setWOItemSubstitute, wo, loadWO, powProfileName])
 
   useEffect(() => {
     if (open && woName) loadWO()

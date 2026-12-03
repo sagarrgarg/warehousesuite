@@ -28,53 +28,26 @@ from warehousesuite.services.pow_work_order_service import (
 
 @frappe.whitelist()
 def get_pending_pow_work_orders(warehouses=None, pow_profile=None):
-	"""List open Work Orders scoped to the user's profile warehouses.
+	"""List open Work Orders scoped to the user's profile source warehouses."""
+	from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-	Args:
-	    warehouses: JSON array of warehouse names from POW profile (legacy).
-	    pow_profile: POW Profile name — used to derive warehouse scope
-	                 server-side, ignoring client ``warehouses`` when set.
-
-	Returns:
-	    list of WO summary dicts.
-	"""
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
-
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		return get_pending_work_orders(warehouses=allowed or [])
-
-	wh_list = _parse_list(warehouses)
-	return get_pending_work_orders(warehouses=wh_list or None)
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source")
+	return get_pending_work_orders(warehouses=allowed or [])
 
 
 @frappe.whitelist()
 def get_bom_details(item_code, pow_profile=None, bom_no=None):
 	"""Return default BOM for an item with exploded items and stock availability.
 
-	When *pow_profile* is set, stock availability (and alternative availability)
-	is limited to that profile's warehouse scope (same expansion as POW transfers).
-
-	Args:
-	    item_code: item to look up (required)
-	    pow_profile: optional POW Profile name for scoped bins
-
-	Returns:
-	    dict with bom_no, items, scrap_items.
+	Stock availability (and alternative availability) is limited to the profile's
+	source warehouse scope.
 	"""
 	if not item_code:
 		frappe.throw(_("item_code is required"))
 
-	allowed = None
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_user_on_pow_profile,
-			get_pow_profile_delivery_warehouse_scope,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-		assert_user_on_pow_profile(pow_profile)
-		allowed = get_pow_profile_delivery_warehouse_scope(pow_profile)
-
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="manufacturing")
 	return get_bom_for_item(item_code, allowed_warehouses=allowed, bom_no=bom_no or None)
 
 
@@ -127,19 +100,18 @@ def create_pow_work_order(
 	if not all([production_item, bom_no, qty, company, fg_warehouse]):
 		frappe.throw(_("production_item, bom_no, qty, company, and fg_warehouse are required"))
 
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		wh_to_check = [fg_warehouse]
-		if wip_warehouse:
-			wh_to_check.append(wip_warehouse)
-		if source_warehouse:
-			wh_to_check.append(source_warehouse)
-		assert_warehouses_in_scope(wh_to_check, allowed, label="Warehouse")
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="manufacturing")
+	wh_to_check = [fg_warehouse]
+	if wip_warehouse:
+		wh_to_check.append(wip_warehouse)
+	if source_warehouse:
+		wh_to_check.append(source_warehouse)
+	assert_warehouses_in_scope(wh_to_check, allowed, label="Warehouse")
 
 	from frappe.utils import flt
 
@@ -175,11 +147,17 @@ def get_wo_materials(wo_name, pow_profile=None):
 	if not wo_name:
 		frappe.throw(_("wo_name is required"))
 
-	allowed = None
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source")
+	wo_whs = frappe.db.get_value("Work Order", wo_name, ["fg_warehouse", "wip_warehouse"], as_dict=True)
+	if wo_whs:
+		check = [w for w in (wo_whs.fg_warehouse, wo_whs.wip_warehouse) if w]
+		if check:
+			assert_warehouses_in_scope(check, allowed, label="Work Order warehouse")
 
 	return get_work_order_materials(wo_name, allowed_warehouses=allowed)
 
@@ -205,16 +183,17 @@ def transfer_wo_materials(wo_name, items, pow_profile=None, batch_serial_data=No
 	if not parsed_items:
 		frappe.throw(_("items is required"))
 
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		src_warehouses = [i.get("source_warehouse") for i in parsed_items if i.get("source_warehouse")]
-		if src_warehouses:
-			assert_warehouses_in_scope(src_warehouses, allowed, label="Source warehouse")
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="manufacturing")
+	src_warehouses = [i.get("source_warehouse") for i in parsed_items if i.get("source_warehouse")]
+	wo_wip = frappe.db.get_value("Work Order", wo_name, "wip_warehouse")
+	wh_to_check = list(src_warehouses) + ([wo_wip] if wo_wip else [])
+	if wh_to_check:
+		assert_warehouses_in_scope(wh_to_check, allowed, label="Warehouse")
 
 	parsed_batch_serial = None
 	if batch_serial_data:
@@ -230,8 +209,20 @@ def transfer_wo_materials(wo_name, items, pow_profile=None, batch_serial_data=No
 
 
 @frappe.whitelist()
-def set_wo_item_substitute(wo_name, wo_item_name, substitute_item_code):
+def set_wo_item_substitute(wo_name, wo_item_name, substitute_item_code, pow_profile=None):
 	"""Persist substitute item selection for a Work Order required item row."""
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
+
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="manufacturing")
+	wo_whs = frappe.db.get_value("Work Order", wo_name, ["fg_warehouse", "wip_warehouse"], as_dict=True)
+	if wo_whs:
+		check = [w for w in (wo_whs.fg_warehouse, wo_whs.wip_warehouse) if w]
+		if check:
+			assert_warehouses_in_scope(check, allowed, label="Work Order warehouse")
+
 	return set_work_order_item_substitute(
 		wo_name=wo_name,
 		wo_item_name=wo_item_name,
@@ -290,18 +281,17 @@ def manufacture_wo(
 	if not wo_name or not qty:
 		frappe.throw(_("wo_name and qty are required"))
 
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		wo = frappe.get_doc("Work Order", wo_name)
-		wh_to_check = [wo.fg_warehouse]
-		if wo.wip_warehouse:
-			wh_to_check.append(wo.wip_warehouse)
-		assert_warehouses_in_scope(wh_to_check, allowed, label="Warehouse")
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="manufacturing")
+	wo = frappe.get_doc("Work Order", wo_name)
+	wh_to_check = [wo.fg_warehouse]
+	if wo.wip_warehouse:
+		wh_to_check.append(wo.wip_warehouse)
+	assert_warehouses_in_scope(wh_to_check, allowed, label="Warehouse")
 
 	from frappe.utils import flt
 
@@ -379,20 +369,18 @@ def raise_mr_for_work_order(
 	if not wo_name or not items or not request_type:
 		frappe.throw(_("wo_name, items, and request_type are required"))
 
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		get_pow_profile_delivery_warehouse_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		wh_to_check = []
-		if target_warehouse:
-			wh_to_check.append(target_warehouse)
-		if from_warehouse:
-			wh_to_check.append(from_warehouse)
-		if wh_to_check:
-			assert_warehouses_in_scope(wh_to_check, allowed, label="Warehouse")
+	_p, source_allowed = validate_pow_profile_access(pow_profile, scope="source", operation="manufacturing")
+	if target_warehouse:
+		assert_warehouses_in_scope([target_warehouse], source_allowed, label="Target warehouse")
+	if from_warehouse:
+		delivery_allowed = get_pow_profile_delivery_warehouse_scope(pow_profile)
+		assert_warehouses_in_scope([from_warehouse], delivery_allowed, label="Source warehouse")
 
 	parsed_items = frappe.parse_json(items) if isinstance(items, str) else items
 
@@ -454,14 +442,13 @@ def direct_manufacture_entry(
 	if not all([item_code, bom_no, qty, company, fg_warehouse, source_warehouse]):
 		frappe.throw(_("item_code, bom_no, qty, company, fg_warehouse, and source_warehouse are required"))
 
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		assert_warehouses_in_scope([fg_warehouse, source_warehouse], allowed, label="Warehouse")
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="manufacturing")
+	assert_warehouses_in_scope([fg_warehouse, source_warehouse], allowed, label="Warehouse")
 
 	return direct_manufacture(
 		item_code=item_code,

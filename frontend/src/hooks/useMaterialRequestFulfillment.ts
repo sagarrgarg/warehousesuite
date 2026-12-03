@@ -3,7 +3,7 @@ import { useFrappeGetCall, useFrappePostCall } from 'frappe-react-sdk'
 import { API, unwrap, formatPowFetchError } from '@/lib/api'
 import type { FulfillmentLineOption, MaterialRequestFulfillmentPayload } from '@/types'
 
-export function useFulfillmentOptions(mrName: string | null, profileWarehouses: string[] | null) {
+export function useFulfillmentOptions(mrName: string | null, profileWarehouses: string[] | null, powProfileName?: string | null) {
   const { data, isLoading, error, mutate } = useFrappeGetCall<{
     message: FulfillmentLineOption[]
   }>(
@@ -14,6 +14,7 @@ export function useFulfillmentOptions(mrName: string | null, profileWarehouses: 
           profile_warehouses: profileWarehouses?.length
             ? JSON.stringify(profileWarehouses)
             : undefined,
+          pow_profile: powProfileName ?? undefined,
         }
       : undefined,
     mrName ? undefined : null,

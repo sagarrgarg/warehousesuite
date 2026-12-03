@@ -94,7 +94,12 @@ export default function PendingReceiveCard({ group, company, onReceived, index =
   const handleConcernSubmit = async () => {
     if (!concern.concern_description.trim()) { toast.error('Description required'); return }
     try {
-      const res = await raiseConcern({ concern_data: JSON.stringify(concern), source_document_type: 'Stock Entry', source_document: group.stock_entry })
+      const res = await raiseConcern({
+        concern_data: JSON.stringify(concern),
+        source_document_type: 'Stock Entry',
+        source_document: group.stock_entry,
+        pow_profile: powProfileName ?? undefined,
+      })
       const result = unwrap(res)
       if (isError(result)) { toast.error(result.message) }
       else { toast.success('Concern raised'); setConcernFor(false); setConcern({ ...DEFAULT_CONCERN }); onReceived() }
