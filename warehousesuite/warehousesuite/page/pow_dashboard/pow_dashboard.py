@@ -657,7 +657,11 @@ def create_transfer_stock_entry(
 			)
 			frappe.throw(_("Transit warehouse is required when Auto Set Transit is enabled"))
 
-		if use_transit and profile.in_transit_warehouse and in_transit_warehouse != profile.in_transit_warehouse:
+		if (
+			use_transit
+			and profile.in_transit_warehouse
+			and in_transit_warehouse != profile.in_transit_warehouse
+		):
 			frappe.throw(
 				_("In-Transit warehouse '{0}' does not match POW Profile '{1}'.").format(
 					in_transit_warehouse, pow_profile
@@ -1080,9 +1084,7 @@ def receive_transfer_stock_entry(
 
 		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-		_p, allowed = validate_pow_profile_access(
-			pow_profile, scope="source", operation="material_transfer"
-		)
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="material_transfer")
 
 		items_data = frappe.parse_json(items_data)
 		batch_serial_map = frappe.parse_json(batch_serial_data) if batch_serial_data else {}
@@ -1258,9 +1260,7 @@ def create_pow_stock_count(warehouse, company, session_name=None, pow_profile=No
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(
-			pow_profile, scope="source", operation="stock_count"
-		)
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 		# Create new POW Stock Count
 		stock_count = frappe.new_doc("POW Stock Count")
@@ -1336,9 +1336,7 @@ def get_warehouse_items_for_stock_count(warehouse, pow_profile=None):
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(
-			pow_profile, scope="source", operation="stock_count"
-		)
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		# Get items with stock in the warehouse, including batch/serial flags
@@ -1404,9 +1402,7 @@ def create_pow_stock_count_with_items(warehouse, company, session_name, items_da
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(
-			pow_profile, scope="source", operation="stock_count"
-		)
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 		items_data = frappe.parse_json(items_data)
 
@@ -1468,9 +1464,7 @@ def check_existing_draft_stock_count(warehouse, session_name, pow_profile=None):
 				validate_pow_profile_access,
 			)
 
-			_p, allowed = validate_pow_profile_access(
-				pow_profile, scope="source", operation="stock_count"
-			)
+			_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 			assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 		elif not frappe.has_permission("POW Stock Count", "read"):
 			frappe.throw(_("Not permitted"), frappe.PermissionError)
@@ -1507,9 +1501,7 @@ def save_pow_stock_count_draft(warehouse, company, session_name, items_data, pow
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(
-			pow_profile, scope="source", operation="stock_count"
-		)
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		items_data = frappe.parse_json(items_data)
@@ -1575,9 +1567,7 @@ def create_and_submit_pow_stock_count(warehouse, company, session_name, items_da
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(
-			pow_profile, scope="source", operation="stock_count"
-		)
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		items_data = frappe.parse_json(items_data)
@@ -1663,9 +1653,7 @@ def create_stock_match_entry(warehouse, company, session_name, items_count, pow_
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(
-			pow_profile, scope="source", operation="stock_count"
-		)
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		# Check for existing draft and delete it if exists
