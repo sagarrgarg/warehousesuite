@@ -110,11 +110,12 @@ def create_transfer_from_material_request(
 
 
 @frappe.whitelist()
-def get_pending_pow_receives(default_warehouse):
+def get_pending_pow_receives(default_warehouse, pow_profile=None):
 	"""Return pending transfer receives for a warehouse.
 
 	Args:
 	    default_warehouse: destination warehouse name
+	    pow_profile: POW Profile (required); receives are limited to its warehouses
 
 	Returns:
 	    list of receive group dicts.
@@ -122,7 +123,7 @@ def get_pending_pow_receives(default_warehouse):
 	if not default_warehouse:
 		frappe.throw(_("default_warehouse is required"))
 
-	return get_pending_receives(default_warehouse=default_warehouse)
+	return get_pending_receives(default_warehouse=default_warehouse, pow_profile=pow_profile)
 
 
 @frappe.whitelist()
