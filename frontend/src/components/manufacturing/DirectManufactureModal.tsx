@@ -44,7 +44,7 @@ export default function DirectManufactureModal({ open, onClose, warehouses, powP
   const [productionItem, setProductionItem] = useState('')
   const [productionItemName, setProductionItemName] = useState('')
   const [qtyInput, setQtyInput] = useState('1')
-  const [warehouse, setWarehouse] = useState(warehouses.target_warehouses[0]?.warehouse ?? '')
+  const [warehouse, setWarehouse] = useState(warehouses.source_warehouses[0]?.warehouse ?? '')
   const [submitting, setSubmitting] = useState(false)
   const [success, setSuccess] = useState<string | null>(null)
   const [itemSubstitutions, setItemSubstitutions] = useState<Record<string, string>>({})
@@ -90,14 +90,11 @@ export default function DirectManufactureModal({ open, onClose, warehouses, powP
   const allWhs = useMemo(() => {
     const all: string[] = []
     const seen = new Set<string>()
-    for (const row of warehouses.target_warehouses) {
-      if (!seen.has(row.warehouse)) { seen.add(row.warehouse); all.push(row.warehouse) }
-    }
     for (const row of warehouses.source_warehouses) {
       if (!seen.has(row.warehouse)) { seen.add(row.warehouse); all.push(row.warehouse) }
     }
     return all
-  }, [warehouses])
+  }, [warehouses.source_warehouses])
 
   useEffect(() => {
     if (!open) return

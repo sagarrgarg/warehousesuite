@@ -61,7 +61,7 @@ export default function CreateWorkOrderModal({ open, onClose, warehouses, powPro
   const [productionItemName, setProductionItemName] = useState('')
   const [qtyInput, setQtyInput] = useState(initialQty ? String(initialQty) : '1')
   const [wipWarehouse, setWipWarehouse] = useState('')
-  const [fgWarehouse, setFgWarehouse] = useState(warehouses.target_warehouses[0]?.warehouse ?? '')
+  const [fgWarehouse, setFgWarehouse] = useState(warehouses.source_warehouses[0]?.warehouse ?? '')
   const today = new Date().toISOString().split('T')[0]
   const [plannedStartDate, setPlannedStartDate] = useState(today)
   const [submitting, setSubmitting] = useState(false)
@@ -87,28 +87,12 @@ export default function CreateWorkOrderModal({ open, onClose, warehouses, powPro
   const { call: fetchDefaultWh } = useFrappePostCall(API.getMfgDefaultWarehouses)
   const { call: submitWO } = useFrappePostCall(API.createWorkOrder)
 
-  /** FG must be a profile *target* warehouse; WIP may be any warehouse listed on the POW profile (source ∪ target). */
+  /** FG and WIP must belong to the profile's own source warehouses. */
   const targetWhs = useMemo(
-    () => warehouses.target_warehouses.map(w => w.warehouse),
-    [warehouses.target_warehouses],
+    () => warehouses.source_warehouses.map(w => w.warehouse),
+    [warehouses.source_warehouses],
   )
-  const allowedWipWhs = useMemo(() => {
-    const order: string[] = []
-    const seen = new Set<string>()
-    for (const row of warehouses.target_warehouses) {
-      if (!seen.has(row.warehouse)) {
-        seen.add(row.warehouse)
-        order.push(row.warehouse)
-      }
-    }
-    for (const row of warehouses.source_warehouses) {
-      if (!seen.has(row.warehouse)) {
-        seen.add(row.warehouse)
-        order.push(row.warehouse)
-      }
-    }
-    return order
-  }, [warehouses.source_warehouses, warehouses.target_warehouses])
+  const allowedWipWhs = targetWhs
 
   const wipMatchesFg = wipWarehouse === fgWarehouse && Boolean(fgWarehouse)
 

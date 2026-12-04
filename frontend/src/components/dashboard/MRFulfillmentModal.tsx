@@ -31,7 +31,7 @@ function shortWh(name: string) { return name.replace(/ - [A-Z0-9]+$/i, '') }
 export default function MRFulfillmentModal({
   open, onClose, mrName, company, profileWarehouses, sourceWarehouses, defaultWarehouse, powProfileName,
 }: MRFulfillmentModalProps) {
-  const { options, isLoading: optionsLoading, error: optionsFetchError } = useFulfillmentOptions(mrName, sourceWarehouses)
+  const { options, isLoading: optionsLoading, error: optionsFetchError } = useFulfillmentOptions(mrName, sourceWarehouses, powProfileName)
   const optionsFetchErrorText = optionsFetchError ? formatPowFetchError(optionsFetchError, 'Could not load fulfillment options') : null
 
   const [selectedWarehouse, setSelectedWarehouse] = useState<string>('')

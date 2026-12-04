@@ -47,10 +47,19 @@ def get_active_pow_session():
 
 @frappe.whitelist()
 def create_pow_session(pow_profile, default_warehouse=None):
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
+
+	profile, allowed = validate_pow_profile_access(pow_profile, scope="source")
+	if default_warehouse:
+		assert_warehouses_in_scope([default_warehouse], allowed, label="Default warehouse")
+
 	user = frappe.session.user
 	doc = frappe.new_doc("POW Session")
 	doc.pow_profile = pow_profile
-	doc.company = frappe.db.get_value("POW Profile", pow_profile, "company")
+	doc.company = profile.company
 	doc.assigned_user = user
 	doc.session_status = "Open"
 	doc.opening_shift_time = now_datetime()
@@ -69,9 +78,22 @@ def update_session_default_warehouse(session_name, default_warehouse):
 	"""Update the default warehouse for an active session"""
 	try:
 		session = frappe.get_doc("POW Session", session_name)
+		if session.assigned_user != frappe.session.user and "System Manager" not in frappe.get_roles():
+			frappe.throw(_("You can only update your own session."), frappe.PermissionError)
+		if session.pow_profile and default_warehouse:
+			from warehousesuite.utils.pow_warehouse_scope import (
+				assert_warehouses_in_scope,
+				validate_pow_profile_access,
+			)
+
+			_p, allowed = validate_pow_profile_access(session.pow_profile, scope="source")
+			assert_warehouses_in_scope([default_warehouse], allowed, label="Default warehouse")
+
 		session.default_warehouse = default_warehouse
 		session.save()
 		return {"status": "success", "message": "Default warehouse updated"}
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		return {"status": "error", "message": str(e)}
 
@@ -134,7 +156,9 @@ def get_all_child_warehouses(parent_warehouse, exclude_in_transit_warehouse=None
 @frappe.whitelist()
 def get_pow_profile_warehouses(pow_profile):
 	"""Get source, target, and in-transit warehouses from POW profile"""
-	profile = frappe.get_doc("POW Profile", pow_profile)
+	from warehousesuite.utils.pow_warehouse_scope import assert_user_on_pow_profile
+
+	profile = assert_user_on_pow_profile(pow_profile)
 
 	# Get source warehouses
 	source_warehouses = []
@@ -195,7 +219,9 @@ def get_pow_profile_warehouses(pow_profile):
 @frappe.whitelist()
 def get_pow_profile_operations(pow_profile):
 	"""Get allowed operations from POW profile"""
-	profile = frappe.get_doc("POW Profile", pow_profile)
+	from warehousesuite.utils.pow_warehouse_scope import assert_user_on_pow_profile
+
+	profile = assert_user_on_pow_profile(pow_profile)
 
 	# Cascade for material request panel visibility:
 	#   - Global WMSuite Settings switch acts as a kill switch (OFF hides for
@@ -244,13 +270,13 @@ def get_items_for_dropdown(warehouse=None, show_only_stock_items=False, pow_prof
 	try:
 		show_only_stock_items = show_only_stock_items in (True, 1, "1", "true", "True")
 
-		if pow_profile and warehouse:
+		if warehouse:
 			from warehousesuite.utils.pow_warehouse_scope import (
 				assert_warehouses_in_scope,
 				validate_pow_profile_access,
 			)
 
-			_p, allowed = validate_pow_profile_access(pow_profile)
+			_p, allowed = validate_pow_profile_access(pow_profile, scope="source")
 			assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 		if warehouse and show_only_stock_items:
 			# Use efficient JOIN query for items with stock (like stock count)
@@ -365,21 +391,20 @@ def get_item_availability(item_code, pow_profile=None):
     """
 	params = [item_code]
 
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
+	from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		if allowed:
-			placeholders = ", ".join(["%s"] * len(allowed))
-			sql += f" AND b.warehouse IN ({placeholders})"
-			params.extend(allowed)
-		else:
-			return {
-				"uoms": uoms,
-				"stock_uom": item.stock_uom,
-				"uom_conversions": uom_conversions,
-				"availability": [],
-			}
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="delivery")
+	if allowed:
+		placeholders = ", ".join(["%s"] * len(allowed))
+		sql += f" AND b.warehouse IN ({placeholders})"
+		params.extend(allowed)
+	else:
+		return {
+			"uoms": uoms,
+			"stock_uom": item.stock_uom,
+			"uom_conversions": uom_conversions,
+			"availability": [],
+		}
 
 	sql += " ORDER BY b.actual_qty DESC"
 	bins = frappe.db.sql(sql, params, as_dict=True)
@@ -402,14 +427,13 @@ def get_item_stock_info(item_code, warehouse, pow_profile=None):
 	When ``pow_profile`` is provided, the warehouse is validated against the
 	profile's delivery scope before returning any data.
 	"""
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="delivery")
+	assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 	stock_qty = (
 		frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty") or 0
@@ -587,16 +611,16 @@ def create_transfer_stock_entry(
 	try:
 		from warehousesuite.utils.pow_warehouse_scope import (
 			assert_warehouses_in_scope,
+			get_pow_profile_delivery_warehouse_scope,
 			validate_pow_profile_access,
 		)
 
-		if pow_profile:
-			_profile, allowed = validate_pow_profile_access(pow_profile)
-			assert_warehouses_in_scope(
-				[source_warehouse, target_warehouse],
-				allowed,
-				label="Warehouse",
-			)
+		profile, source_allowed = validate_pow_profile_access(
+			pow_profile, scope="source", operation="material_transfer"
+		)
+		assert_warehouses_in_scope([source_warehouse], source_allowed, label="Source warehouse")
+		delivery_allowed = get_pow_profile_delivery_warehouse_scope(pow_profile)
+		assert_warehouses_in_scope([target_warehouse], delivery_allowed, label="Target warehouse")
 
 		# Parse items
 		try:
@@ -632,6 +656,18 @@ def create_transfer_stock_entry(
 				f"source={source_warehouse}, target={target_warehouse}"
 			)
 			frappe.throw(_("Transit warehouse is required when Auto Set Transit is enabled"))
+
+		if (
+			use_transit
+			and profile.in_transit_warehouse
+			and in_transit_warehouse != profile.in_transit_warehouse
+		):
+			frappe.throw(
+				_("In-Transit warehouse '{0}' does not match POW Profile '{1}'.").format(
+					in_transit_warehouse, pow_profile
+				),
+				frappe.PermissionError,
+			)
 
 		if not items or not isinstance(items, list):
 			frappe.logger().warning(f"Invalid items format: {items}")
@@ -808,6 +844,8 @@ def create_transfer_stock_entry(
 				"message": "An error occurred while creating the transfer. Please try again.",
 			}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error preparing transfer data: {e!s}")
 		return {
@@ -889,22 +927,13 @@ def get_transfer_receive_data(default_warehouse=None, warehouses=None, pow_profi
         """
 
 		params = []
-		profile_scoped = False
-		wh_list = None
-		if pow_profile:
-			from warehousesuite.utils.pow_warehouse_scope import (
-				assert_user_on_pow_profile,
-				get_pow_profile_source_warehouse_scope,
-			)
+		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-			assert_user_on_pow_profile(pow_profile)
-			wh_list = get_pow_profile_source_warehouse_scope(pow_profile)
-			wh_list = [w.strip() for w in (wh_list or []) if w and w.strip()]
-			if not wh_list:
-				return []
-			profile_scoped = True
-		elif warehouses:
-			wh_list = frappe.parse_json(warehouses) if isinstance(warehouses, str) else warehouses
+		_p, wh_list = validate_pow_profile_access(pow_profile, scope="source")
+		wh_list = [w.strip() for w in (wh_list or []) if w and w.strip()]
+		if not wh_list:
+			return []
+		profile_scoped = True
 
 		if wh_list:
 			if profile_scoped:
@@ -1053,33 +1082,26 @@ def receive_transfer_stock_entry(
 	try:
 		from erpnext.stock.doctype.stock_entry.stock_entry import make_stock_in_entry
 
-		# ── POW Profile authorisation ──
-		if pow_profile:
-			from warehousesuite.utils.pow_warehouse_scope import (
-				assert_user_on_pow_profile,
-				get_pow_profile_source_warehouse_scope,
-			)
+		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-			assert_user_on_pow_profile(pow_profile)
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="material_transfer")
 
 		items_data = frappe.parse_json(items_data)
 		batch_serial_map = frappe.parse_json(batch_serial_data) if batch_serial_data else {}
 
 		original_se = frappe.get_doc("Stock Entry", stock_entry_name)
 
-		if pow_profile:
-			dest_wh = getattr(original_se, "custom_for_which_warehouse_to_transfer", None)
-			allowed = get_pow_profile_source_warehouse_scope(pow_profile)
-			if not dest_wh:
-				frappe.throw(
-					_("This transfer has no destination warehouse set. Cannot verify permissions."),
-					frappe.PermissionError,
-				)
-			if not allowed or dest_wh not in allowed:
-				frappe.throw(
-					_("You are not allowed to receive at warehouse {0} under this profile.").format(dest_wh),
-					frappe.PermissionError,
-				)
+		dest_wh = getattr(original_se, "custom_for_which_warehouse_to_transfer", None)
+		if not dest_wh:
+			frappe.throw(
+				_("This transfer has no destination warehouse set. Cannot verify permissions."),
+				frappe.PermissionError,
+			)
+		if not allowed or dest_wh not in allowed:
+			frappe.throw(
+				_("You are not allowed to receive at warehouse {0} under this profile.").format(dest_wh),
+				frappe.PermissionError,
+			)
 
 		items_to_receive = {}
 		for item in items_data:
@@ -1218,6 +1240,8 @@ def receive_transfer_stock_entry(
 				"message": "An error occurred while submitting the transfer receive. Please try again.",
 			}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error preparing transfer receive data: {e!s}")
 		return {
@@ -1228,9 +1252,16 @@ def receive_transfer_stock_entry(
 
 
 @frappe.whitelist()
-def create_pow_stock_count(warehouse, company, session_name=None):
+def create_pow_stock_count(warehouse, company, session_name=None, pow_profile=None):
 	"""Create a new POW Stock Count"""
 	try:
+		from warehousesuite.utils.pow_warehouse_scope import (
+			assert_warehouses_in_scope,
+			validate_pow_profile_access,
+		)
+
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 		# Create new POW Stock Count
 		stock_count = frappe.new_doc("POW Stock Count")
 		stock_count.company = company
@@ -1249,6 +1280,8 @@ def create_pow_stock_count(warehouse, company, session_name=None):
 			"message": f"Stock count created: {stock_count.name}",
 		}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error in create_pow_stock_count: {e!s}")
 		return {"status": "error", "message": str(e)}
@@ -1258,13 +1291,12 @@ def create_pow_stock_count(warehouse, company, session_name=None):
 def get_pow_stock_counts(session_name=None, status=None):
 	"""Get POW Stock Counts for the current user or session"""
 	try:
-		filters = {}
+		filters = {"counted_by": frappe.session.user}
 
 		if session_name:
-			filters["pow_session_id"] = session_name
-		else:
-			# Get counts for current user
-			filters["counted_by"] = frappe.session.user
+			filters = {"pow_session_id": session_name}
+			if "System Manager" not in frappe.get_roles():
+				filters["counted_by"] = frappe.session.user
 
 		if status:
 			filters["status"] = status
@@ -1299,14 +1331,13 @@ def get_warehouse_items_for_stock_count(warehouse, pow_profile=None):
 		if not warehouse:
 			return []
 
-		if pow_profile:
-			from warehousesuite.utils.pow_warehouse_scope import (
-				assert_warehouses_in_scope,
-				validate_pow_profile_access,
-			)
+		from warehousesuite.utils.pow_warehouse_scope import (
+			assert_warehouses_in_scope,
+			validate_pow_profile_access,
+		)
 
-			_p, allowed = validate_pow_profile_access(pow_profile)
-			assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		# Get items with stock in the warehouse, including batch/serial flags
 		items = frappe.db.sql(
@@ -1355,15 +1386,24 @@ def get_warehouse_items_for_stock_count(warehouse, pow_profile=None):
 
 		return result
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error in get_warehouse_items_for_stock_count: {e!s}")
 		return []
 
 
 @frappe.whitelist()
-def create_pow_stock_count_with_items(warehouse, company, session_name, items_data):
+def create_pow_stock_count_with_items(warehouse, company, session_name, items_data, pow_profile=None):
 	"""Create a new POW Stock Count with items"""
 	try:
+		from warehousesuite.utils.pow_warehouse_scope import (
+			assert_warehouses_in_scope,
+			validate_pow_profile_access,
+		)
+
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 		items_data = frappe.parse_json(items_data)
 
 		# Create new POW Stock Count
@@ -1407,15 +1447,27 @@ def create_pow_stock_count_with_items(warehouse, company, session_name, items_da
 			),
 		}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error in create_pow_stock_count_with_items: {e!s}")
 		return {"status": "error", "message": str(e)}
 
 
 @frappe.whitelist()
-def check_existing_draft_stock_count(warehouse, session_name):
+def check_existing_draft_stock_count(warehouse, session_name, pow_profile=None):
 	"""Check if there's an existing draft stock count for this warehouse and session"""
 	try:
+		if pow_profile:
+			from warehousesuite.utils.pow_warehouse_scope import (
+				assert_warehouses_in_scope,
+				validate_pow_profile_access,
+			)
+
+			_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+			assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
+		elif not frappe.has_permission("POW Stock Count", "read"):
+			frappe.throw(_("Not permitted"), frappe.PermissionError)
 		existing_draft = frappe.get_all(
 			"POW Stock Count",
 			filters={
@@ -1433,6 +1485,8 @@ def check_existing_draft_stock_count(warehouse, session_name):
 			"draft_info": existing_draft[0] if existing_draft else None,
 		}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error in check_existing_draft_stock_count: {e!s}")
 		return {"has_draft": False, "draft_info": None}
@@ -1442,14 +1496,13 @@ def check_existing_draft_stock_count(warehouse, session_name):
 def save_pow_stock_count_draft(warehouse, company, session_name, items_data, pow_profile=None):
 	"""Save a POW Stock Count as draft"""
 	try:
-		if pow_profile:
-			from warehousesuite.utils.pow_warehouse_scope import (
-				assert_warehouses_in_scope,
-				validate_pow_profile_access,
-			)
+		from warehousesuite.utils.pow_warehouse_scope import (
+			assert_warehouses_in_scope,
+			validate_pow_profile_access,
+		)
 
-			_p, allowed = validate_pow_profile_access(pow_profile)
-			assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		items_data = frappe.parse_json(items_data)
 
@@ -1498,6 +1551,8 @@ def save_pow_stock_count_draft(warehouse, company, session_name, items_data, pow
 			"message": _("Stock count draft saved: {0}").format(stock_count.name),
 		}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error in save_pow_stock_count_draft: {e!s}")
 		return {"status": "error", "message": str(e)}
@@ -1507,14 +1562,13 @@ def save_pow_stock_count_draft(warehouse, company, session_name, items_data, pow
 def create_and_submit_pow_stock_count(warehouse, company, session_name, items_data, pow_profile=None):
 	"""Create and submit a new POW Stock Count with items"""
 	try:
-		if pow_profile:
-			from warehousesuite.utils.pow_warehouse_scope import (
-				assert_warehouses_in_scope,
-				validate_pow_profile_access,
-			)
+		from warehousesuite.utils.pow_warehouse_scope import (
+			assert_warehouses_in_scope,
+			validate_pow_profile_access,
+		)
 
-			_p, allowed = validate_pow_profile_access(pow_profile)
-			assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		items_data = frappe.parse_json(items_data)
 
@@ -1583,6 +1637,8 @@ def create_and_submit_pow_stock_count(warehouse, company, session_name, items_da
 			),
 		}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error in create_and_submit_pow_stock_count: {e!s}")
 		return {"status": "error", "message": str(e)}
@@ -1592,14 +1648,13 @@ def create_and_submit_pow_stock_count(warehouse, company, session_name, items_da
 def create_stock_match_entry(warehouse, company, session_name, items_count, pow_profile=None):
 	"""Create a POW Stock Count entry for when all quantities match (no differences)"""
 	try:
-		if pow_profile:
-			from warehousesuite.utils.pow_warehouse_scope import (
-				assert_warehouses_in_scope,
-				validate_pow_profile_access,
-			)
+		from warehousesuite.utils.pow_warehouse_scope import (
+			assert_warehouses_in_scope,
+			validate_pow_profile_access,
+		)
 
-			_p, allowed = validate_pow_profile_access(pow_profile)
-			assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		# Check for existing draft and delete it if exists
 		existing_check = check_existing_draft_stock_count(warehouse, session_name)
@@ -1643,6 +1698,8 @@ def create_stock_match_entry(warehouse, company, session_name, items_count, pow_
 			),
 		}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error in create_stock_match_entry: {e!s}")
 		return {"status": "error", "message": str(e)}
@@ -1750,10 +1807,23 @@ def validate_transfer_receive_quantities(stock_entry_name, items_data):
 
 @frappe.whitelist()
 def create_concerns_from_discrepancies(
-	concern_data, source_document_type, source_document, pow_session_id=None
+	concern_data, source_document_type, source_document, pow_session_id=None, pow_profile=None
 ):
 	"""Create stock concerns from transfer discrepancies"""
 	try:
+		from warehousesuite.utils.pow_warehouse_scope import (
+			assert_warehouses_in_scope,
+			validate_pow_profile_access,
+		)
+
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source")
+		if source_document_type == "Stock Entry" and source_document:
+			dest_wh = frappe.db.get_value(
+				"Stock Entry", source_document, "custom_for_which_warehouse_to_transfer"
+			)
+			if dest_wh:
+				assert_warehouses_in_scope([dest_wh], allowed, label="Destination warehouse")
+
 		from warehousesuite.warehousesuite.utils.validation import create_api_response, validate_concern_data
 
 		concern_data = frappe.parse_json(concern_data)
@@ -1802,6 +1872,8 @@ def create_concerns_from_discrepancies(
 			"message": f"Stock concern created successfully: {concern.name}",
 		}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error creating concern: {e!s}")
 		return {
@@ -1867,14 +1939,13 @@ def test_pow_stock_concern_creation():
 def get_item_inquiry_data(item_code, allowed_warehouses=None, pow_profile=None):
 	"""Get comprehensive item information for inquiry modal.
 
-	When ``pow_profile`` is set, the warehouse scope is derived server-side
-	(ignoring any client-supplied ``allowed_warehouses``).
+	Derives warehouse scope server-side from ``pow_profile`` (source scope).
+	The ``allowed_warehouses`` argument is ignored; kept so older clients do not break.
 	"""
 	try:
-		if pow_profile:
-			from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
+		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-			_p, allowed_warehouses = validate_pow_profile_access(pow_profile)
+		_p, allowed_warehouses = validate_pow_profile_access(pow_profile, scope="source")
 
 		item = frappe.get_doc("Item", item_code)
 
@@ -1975,6 +2046,8 @@ def get_item_inquiry_data(item_code, allowed_warehouses=None, pow_profile=None):
 
 		return {"status": "success", "data": item_data}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error getting item inquiry data: {e!s}")
 		return {"status": "error", "message": str(e)}
@@ -2506,14 +2579,13 @@ def get_bom_items(bom_name, qty_to_produce=1):
 def create_material_request(warehouse, delivery_date, items, session_name=None, pow_profile=None):
 	"""Create Material Request from POW Dashboard"""
 	try:
-		if pow_profile:
-			from warehousesuite.utils.pow_warehouse_scope import (
-				assert_warehouses_in_scope,
-				validate_pow_profile_access,
-			)
+		from warehousesuite.utils.pow_warehouse_scope import (
+			assert_warehouses_in_scope,
+			validate_pow_profile_access,
+		)
 
-			_p, allowed = validate_pow_profile_access(pow_profile)
-			assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
+		_p, allowed = validate_pow_profile_access(pow_profile, scope="source")
+		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		# Validate inputs
 		if not warehouse:
@@ -2566,6 +2638,8 @@ def create_material_request(warehouse, delivery_date, items, session_name=None, 
 			"message": f"Material Request created successfully: {material_request.name}",
 		}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error creating Material Request: {e!s}")
 		return {"status": "error", "message": str(e)}
@@ -2620,16 +2694,9 @@ def get_pending_sent_transfers(source_warehouse=None, warehouses=None, pow_profi
 	    pow_profile: POW Profile for warehouse scope validation.
 	"""
 	try:
-		wh_list = None
-		if pow_profile:
-			from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
+		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-			_p, allowed = validate_pow_profile_access(pow_profile)
-			wh_list = allowed
-		elif warehouses:
-			wh_list = frappe.parse_json(warehouses) if isinstance(warehouses, str) else warehouses
-		if not wh_list and source_warehouse:
-			wh_list = [source_warehouse]
+		_p, wh_list = validate_pow_profile_access(pow_profile, scope="source")
 		if not wh_list:
 			return []
 
@@ -2700,6 +2767,8 @@ def get_pending_sent_transfers(source_warehouse=None, warehouses=None, pow_profi
 
 		return list(transfers_map.values())
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error getting pending sent transfers: {e!s}")
 		import traceback
