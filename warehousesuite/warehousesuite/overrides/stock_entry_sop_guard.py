@@ -62,12 +62,25 @@ def validate_stock_entry_sop(doc, method=None):
 	# Warn only: surface warning to user and record audit entry on submit
 	frappe.msgprint(summary, title=_("Stock Entry SOP Warning"), indicator="orange", alert=True)
 	if method == "before_submit":
-		users = ", ".join(actors)
-		frappe.log_error(
-			title=f"SOP Warning: {doc.name or 'New'} ({users})",
-			message=f"Stock Entry: {doc.name}\nUsers: {users}\nPurpose: {doc.purpose}\n"
-			+ "\n".join(frappe.utils.strip_html(v) for v in violations),
-		)
+		_log_sop_violation(doc, actors, violations)
+
+
+def _log_sop_violation(doc, actors, violations):
+	"""Keep a Warn only violation in SOP Violation Log for review before switching to Block."""
+	log = frappe.get_doc(
+		{
+			"doctype": "SOP Violation Log",
+			"stock_entry": doc.name,
+			"purpose": doc.purpose,
+			"users": ", ".join(actors),
+			"posting_date": getattr(doc, "posting_date", None),
+			"violations": "\n".join(frappe.utils.strip_html(v) for v in violations),
+		}
+	)
+	# Written for floor users who cannot create this doctype; the Stock Entry may not be in DB yet.
+	log.flags.ignore_permissions = True
+	log.flags.ignore_links = True
+	log.insert()
 
 
 def _get_sop_actors(doc):
