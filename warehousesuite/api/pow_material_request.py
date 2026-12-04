@@ -20,7 +20,10 @@ from warehousesuite.services.pow_material_request_service import (
 
 @frappe.whitelist()
 def get_pending_transfer_material_requests(warehouses=None, pow_profile=None):
-	"""List submitted Material Transfer MRs scoped to the user's POW profile."""
+	"""List submitted Material Transfer MRs scoped to the user's POW profile.
+
+	``warehouses`` is ignored (scope comes from ``pow_profile``); kept so older clients do not break.
+	"""
 	from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
 	_p, allowed = validate_pow_profile_access(pow_profile, scope="source")
@@ -29,7 +32,10 @@ def get_pending_transfer_material_requests(warehouses=None, pow_profile=None):
 
 @frappe.whitelist()
 def get_material_request_fulfillment_options(mr_name, profile_warehouses=None, pow_profile=None):
-	"""Return per-line fulfillment candidates with available stock."""
+	"""Return per-line fulfillment candidates with available stock.
+
+	``profile_warehouses`` is ignored (scope comes from ``pow_profile``); kept so older clients do not break.
+	"""
 	if not mr_name:
 		frappe.throw(_("mr_name is required"))
 

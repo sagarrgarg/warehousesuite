@@ -28,7 +28,10 @@ from warehousesuite.services.pow_work_order_service import (
 
 @frappe.whitelist()
 def get_pending_pow_work_orders(warehouses=None, pow_profile=None):
-	"""List open Work Orders scoped to the user's profile source warehouses."""
+	"""List open Work Orders scoped to the user's profile source warehouses.
+
+	``warehouses`` is ignored (scope comes from ``pow_profile``); kept so older clients do not break.
+	"""
 	from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
 	_p, allowed = validate_pow_profile_access(pow_profile, scope="source")

@@ -1940,6 +1940,7 @@ def get_item_inquiry_data(item_code, allowed_warehouses=None, pow_profile=None):
 	"""Get comprehensive item information for inquiry modal.
 
 	Derives warehouse scope server-side from ``pow_profile`` (source scope).
+	The ``allowed_warehouses`` argument is ignored; kept so older clients do not break.
 	"""
 	try:
 		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
