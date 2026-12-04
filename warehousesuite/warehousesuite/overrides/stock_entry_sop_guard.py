@@ -26,6 +26,9 @@ def validate_stock_entry_sop(doc, method=None):
 		return
 	if frappe.flags.in_install or frappe.flags.in_migrate:
 		return
+	# On submit Frappe runs validate and then before_submit; check once, in before_submit.
+	if method == "validate" and getattr(doc, "_action", None) == "submit":
+		return
 
 	mode, override_roles = _get_sop_settings()
 	if mode not in ("Warn only", "Block"):
