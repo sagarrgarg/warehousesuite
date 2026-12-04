@@ -31,18 +31,24 @@ def validate_stock_entry_sop(doc, method=None):
 	if mode not in ("Warn only", "Block"):
 		return
 
-	maker = (doc.owner or frappe.session.user or "").strip()
-	if not maker or maker == "Administrator":
-		return
-
-	if override_roles and (set(frappe.get_roles(maker)) & override_roles):
+	actors = [
+		u
+		for u in _get_sop_actors(doc)
+		if u != "Administrator" and not (override_roles and (set(frappe.get_roles(u)) & override_roles))
+	]
+	if not actors:
 		return
 
 	ctx = get_pow_ownership_context()
 	if _is_verified_concern_reversal(doc, ctx["transit_warehouses"]):
 		return
 
-	violations = _collect_sop_violations(doc, maker, ctx)
+	violations = []
+	for actor in actors:
+		actor_violations = _collect_sop_violations(doc, actor, ctx)
+		if actor_violations and len(actors) > 1:
+			violations.append(_("<b>User {0}:</b>").format(actor))
+		violations.extend(actor_violations)
 	if not violations:
 		return
 
@@ -53,11 +59,84 @@ def validate_stock_entry_sop(doc, method=None):
 	# Warn only: surface warning to user and record audit entry on submit
 	frappe.msgprint(summary, title=_("Stock Entry SOP Warning"), indicator="orange", alert=True)
 	if method == "before_submit":
+		users = ", ".join(actors)
 		frappe.log_error(
-			title=f"SOP Warning: {doc.name or 'New'} ({maker})",
-			message=f"Stock Entry: {doc.name}\nMaker: {maker}\nPurpose: {doc.purpose}\n"
+			title=f"SOP Warning: {doc.name or 'New'} ({users})",
+			message=f"Stock Entry: {doc.name}\nUsers: {users}\nPurpose: {doc.purpose}\n"
 			+ "\n".join(frappe.utils.strip_html(v) for v in violations),
 		)
+
+
+def _get_sop_actors(doc):
+	"""Return the users whose warehouse rights must cover this Stock Entry.
+
+	The owner is always checked. The session user (who is saving or submitting
+	now) is also checked, so nobody can edit or submit someone else's draft to
+	borrow their rights. The one exception is a workflow approver acting on a
+	document that sits in an approval state they own (e.g. Repack "Pending
+	Approval" for Accounts User) without changing any stock-relevant field.
+	"""
+	owner = (doc.owner or frappe.session.user or "").strip()
+	session_user = (frappe.session.user or "").strip()
+	actors = [owner] if owner else []
+	if session_user and session_user != owner and not _is_untouched_workflow_approval(doc, session_user):
+		actors.append(session_user)
+	return actors
+
+
+# Roles every user has; a workflow state editable by these is not an approval step.
+_GENERIC_ROLES = {"All", "Guest", "Desk User"}
+
+
+def _is_untouched_workflow_approval(doc, user):
+	"""True when ``user`` approves ``doc`` from a restricted workflow state with rows unchanged."""
+	get_before = getattr(doc, "get_doc_before_save", None)
+	before = get_before() if callable(get_before) else None
+	if not before:
+		return False
+
+	from frappe.model.workflow import get_workflow_name
+
+	workflow_name = get_workflow_name("Stock Entry")
+	if not workflow_name:
+		return False
+
+	workflow = frappe.get_cached_doc("Workflow", workflow_name)
+	prev_state = before.get(workflow.workflow_state_field or "workflow_state")
+	edit_role = next((s.allow_edit for s in workflow.states if s.state == prev_state), None)
+	if not edit_role or edit_role in _GENERIC_ROLES or edit_role not in frappe.get_roles(user):
+		return False
+
+	return _sop_fingerprint(doc) == _sop_fingerprint(before)
+
+
+def _sop_fingerprint(doc):
+	"""Stock-relevant content of a Stock Entry, for detecting edits between saves."""
+	header = (
+		*(
+			(getattr(doc, f, None) or "")
+			for f in (
+				"purpose",
+				"stock_entry_type",
+				"outgoing_stock_entry",
+				"custom_for_which_warehouse_to_transfer",
+				"pow_stock_concern",
+			)
+		),
+		cint(getattr(doc, "add_to_transit", 0)),
+	)
+	rows = sorted(
+		(
+			row.item_code or "",
+			row.s_warehouse or "",
+			row.t_warehouse or "",
+			round(flt(row.transfer_qty) or flt(row.qty) * flt(row.conversion_factor or 1), 6),
+			getattr(row, "ste_detail", None) or "",
+			getattr(row, "against_stock_entry", None) or "",
+		)
+		for row in (doc.items or [])
+	)
+	return header, tuple(rows)
 
 
 def _get_sop_settings():

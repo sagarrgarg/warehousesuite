@@ -177,6 +177,89 @@ class TestStockEntrySOPGuard(FrappeTestCase):
 		):
 			validate_stock_entry_sop(se, "validate")
 
+	def _run_guard(self, se, session_user, roles_by_user, override_roles=frozenset({"Stock Manager"})):
+		with (
+			patch(
+				"warehousesuite.warehousesuite.overrides.stock_entry_sop_guard._get_sop_settings",
+				return_value=("Block", set(override_roles)),
+			),
+			patch(
+				"warehousesuite.warehousesuite.overrides.stock_entry_sop_guard.get_pow_ownership_context",
+				return_value=self._ctx(),
+			),
+			patch("frappe.get_roles", side_effect=lambda u=None: roles_by_user.get(u, ["Stock User"])),
+		):
+			frappe.set_user(session_user)
+			try:
+				validate_stock_entry_sop(se, "before_submit")
+			finally:
+				frappe.set_user("Administrator")
+
+	def test_floor_user_cannot_borrow_managers_draft(self):
+		# B1: Stock Manager's draft rewritten and submitted by the Pack user
+		se = self._se(
+			"mgr@example.com",
+			"Material Issue",
+			[{"item_code": "A", "qty": 1, "s_warehouse": "Raw - TEST", "t_warehouse": ""}],
+		)
+		with self.assertRaises(frappe.ValidationError):
+			self._run_guard(se, "pack@example.com", {"mgr@example.com": ["Stock Manager"]})
+
+	def test_floor_user_cannot_submit_administrators_draft(self):
+		# B2: Administrator-owned draft submitted by the Pack user from a Raw warehouse
+		se = self._se(
+			"Administrator",
+			"Material Issue",
+			[{"item_code": "A", "qty": 1, "s_warehouse": "Raw - TEST", "t_warehouse": ""}],
+		)
+		with self.assertRaises(frappe.ValidationError):
+			self._run_guard(se, "pack@example.com", {})
+
+	def _workflow_doc(self, before_state, before_rows, rows):
+		se = self._se("pack@example.com", "Repack", rows)
+		before = self._se("pack@example.com", "Repack", before_rows)
+		before.get = lambda f, d=None: before_state if f == "workflow_state" else getattr(before, f, d)
+		se.get_doc_before_save = lambda: before
+		return se
+
+	def _workflow_patches(self):
+		wf = SimpleNamespace(
+			workflow_state_field="workflow_state",
+			states=[
+				SimpleNamespace(state="Draft", allow_edit="All"),
+				SimpleNamespace(state="Pending Approval", allow_edit="Accounts User"),
+			],
+		)
+		return (
+			patch("frappe.model.workflow.get_workflow_name", return_value="Repack WF"),
+			patch("frappe.get_cached_doc", return_value=wf),
+		)
+
+	def test_approver_passes_on_untouched_pending_approval(self):
+		rows = [{"item_code": "A", "qty": 1, "s_warehouse": "Pack - TEST", "t_warehouse": ""}]
+		se = self._workflow_doc("Pending Approval", rows, rows)
+		p1, p2 = self._workflow_patches()
+		with p1, p2:
+			self._run_guard(se, "acc@example.com", {"acc@example.com": ["Accounts User"]})
+
+	def test_approver_is_checked_when_rows_changed(self):
+		before_rows = [{"item_code": "A", "qty": 1, "s_warehouse": "Pack - TEST", "t_warehouse": ""}]
+		# Owner (pack) still owns Pack - TEST; only the approver's edit makes it a violation
+		rows = [{"item_code": "A", "qty": 2, "s_warehouse": "Pack - TEST", "t_warehouse": ""}]
+		se = self._workflow_doc("Pending Approval", before_rows, rows)
+		p1, p2 = self._workflow_patches()
+		with p1, p2, self.assertRaises(frappe.ValidationError):
+			self._run_guard(se, "acc@example.com", {"acc@example.com": ["Accounts User"]})
+
+	def test_generic_workflow_state_does_not_exempt_session_user(self):
+		# "Draft" is editable by All, so submitting it is not an approval step
+		rows = [{"item_code": "A", "qty": 1, "s_warehouse": "Pack - TEST", "t_warehouse": ""}]
+		se = self._workflow_doc("Draft", rows, rows)
+		se.owner = "mgr@example.com"
+		p1, p2 = self._workflow_patches()
+		with p1, p2, self.assertRaises(frappe.ValidationError):
+			self._run_guard(se, "raw@example.com", {"mgr@example.com": ["Stock Manager"]})
+
 	def test_validate_pow_profile_access_requires_profile(self):
 		with self.assertRaises(frappe.PermissionError):
 			validate_pow_profile_access(None, scope="source")
