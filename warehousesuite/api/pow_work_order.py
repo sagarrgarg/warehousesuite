@@ -485,19 +485,3 @@ def get_boms_for_item(item_code):
 	)
 	# Explicit permission filter — respects confidential_app
 	return [b for b in boms if frappe.has_permission("BOM", "read", b.name)]
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _parse_list(val):
-	"""Parse a value that may be JSON string, Python list, or None."""
-	if not val:
-		return []
-	if isinstance(val, str):
-		return frappe.parse_json(val) or []
-	if isinstance(val, (list, tuple)):
-		return list(val)
-	return []

@@ -183,19 +183,3 @@ def create_material_transfer_request(
 		remarks=remarks,
 		request_type=mr_type,
 	)
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _parse_list(val):
-	"""Parse a value that may be JSON string, Python list, or None."""
-	if not val:
-		return []
-	if isinstance(val, str):
-		return frappe.parse_json(val) or []
-	if isinstance(val, (list, tuple)):
-		return list(val)
-	return []
