@@ -569,7 +569,7 @@ def raise_material_transfer_request(
 # ---------------------------------------------------------------------------
 
 
-def get_pending_receives(default_warehouse):
+def get_pending_receives(default_warehouse, pow_profile=None):
 	"""Thin wrapper that re-uses existing receive data logic but normalises
 	output for the React dashboard panels.
 
@@ -579,4 +579,4 @@ def get_pending_receives(default_warehouse):
 		get_transfer_receive_data,
 	)
 
-	return get_transfer_receive_data(default_warehouse=default_warehouse)
+	return get_transfer_receive_data(default_warehouse=default_warehouse, pow_profile=pow_profile)

@@ -67,7 +67,7 @@ export default function RaiseMaterialRequestModal({ open, onClose, warehouses, d
   const isWOMode = !!woContext
   const [requestType, setRequestType] = useState<'Material Transfer' | 'Purchase'>('Material Transfer')
   const [targetWarehouse, setTargetWarehouse] = useState(
-    woContext?.wip_warehouse ?? defaultWarehouse ?? warehouses.target_warehouses[0]?.warehouse ?? ''
+    woContext?.wip_warehouse ?? defaultWarehouse ?? warehouses.source_warehouses[0]?.warehouse ?? ''
   )
   const [fromWarehouse, setFromWarehouse] = useState('')
   const [lines, setLines] = useState<Line[]>(isWOMode ? [] : [newLine()])
@@ -331,7 +331,7 @@ export default function RaiseMaterialRequestModal({ open, onClose, warehouses, d
                       onChange={e => setTargetWarehouse(e.target.value)}
                     >
                       <option value="">Select warehouse...</option>
-                      {allWarehouses.map(w => <option key={w.warehouse} value={w.warehouse}>{shortWh(w.warehouse)}</option>)}
+                      {warehouses.source_warehouses.map(w => <option key={w.warehouse} value={w.warehouse}>{shortWh(w.warehouse)}</option>)}
                     </select>
                   </div>
                 )}
