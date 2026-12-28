@@ -1131,7 +1131,7 @@ def get_warehouse_items_for_stock_count(warehouse, pow_profile=None):
 			validate_pow_profile_access,
 		)
 
-		profile, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		_profile, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		# Get items with stock in the warehouse, including batch/serial flags
