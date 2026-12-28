@@ -18,6 +18,7 @@ class WMSuiteSettings(Document):
 		self.validate_sop_mode()
 		self.validate_sop_settings_permission()
 		self.validate_roles()
+		self.validate_quick_login()
 
 	def validate_value_difference(self):
 		"""Validate value difference settings"""
@@ -68,6 +69,30 @@ class WMSuiteSettings(Document):
 				_("Only System Manager can change whether transfers must go through transit."),
 				frappe.PermissionError,
 			)
+
+	def validate_quick_login(self):
+		"""Who may log in with a PIN is decided by a System Manager only."""
+		if not self.meta.has_field("quick_login"):
+			return
+		from warehousesuite.services.pow_quick_login import OFFICE_ROLES
+
+		for field in ("pin_days", "pin_idle_minutes"):
+			if cint(self.get(field)) < 0:
+				frappe.throw(_("{0} can not be negative.").format(_(self.meta.get_label(field))))
+		roles = self._extract_roles(self.get("quick_login_roles") or [])
+		if refused := sorted(set(roles) & OFFICE_ROLES):
+			frappe.throw(_("Users with the role {0} can not log in with a PIN.").format(", ".join(refused)))
+		if frappe.flags.in_install or frappe.flags.in_migrate:
+			return
+		if frappe.session.user == "Administrator" or "System Manager" in frappe.get_roles():
+			return
+		before = self.get_doc_before_save() or frappe.get_doc(self.doctype)
+		same = all(
+			cint(self.get(field)) == cint(before.get(field))
+			for field in ("quick_login", "pin_days", "pin_idle_minutes")
+		) and sorted(roles) == sorted(self._extract_roles(before.get("quick_login_roles") or []))
+		if not same:
+			frappe.throw(_("Only System Manager can change the PIN login."), frappe.PermissionError)
 
 	def validate_roles(self):
 		"""Validate role settings"""

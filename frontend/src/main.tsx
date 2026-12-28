@@ -2,6 +2,9 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App'
+import { startSession } from './lib/session'
+
+startSession()
 
 function renderApp() {
 	createRoot(document.getElementById('root') as HTMLElement).render(

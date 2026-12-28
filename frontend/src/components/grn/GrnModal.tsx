@@ -3,6 +3,7 @@ import { useFrappeGetCall } from 'frappe-react-sdk'
 import { ChevronRight, PackageCheck, Plus, Search, X } from 'lucide-react'
 import { API, formatPowFetchError, unwrap } from '@/lib/api'
 import { useSaveOnce } from '@/hooks/useSaveOnce'
+import { useOpenScreen } from '@/hooks/useOpenScreen'
 import { listDrafts, useDraft } from '@/hooks/useDraft'
 import { DoneScreen, INPUT, ScreenHeader, SCREEN, TextField } from '@/components/shared/FloorScreen'
 import PhotoInput from '@/components/shared/PhotoInput'
@@ -39,11 +40,11 @@ const draftKey = (profile: string, supplier: string) => `grn:${profile}:${suppli
 interface Props { onClose: () => void; powProfileName: string; warehouses: ProfileWarehouses }
 
 export default function GrnModal({ onClose, powProfileName, warehouses }: Props) {
-	const [supplier, setSupplier] = useState<string | null>(null)
+	const [supplier, setSupplier] = useOpenScreen('grn')
 	const [saved, setSaved] = useState<{ text: string; note?: string } | null>(null)
-	if (saved) return <DoneScreen {...saved} nextLabel="Receive the next delivery" onNext={() => { setSaved(null); setSupplier(null) }} onClose={onClose} />
+	if (saved) return <DoneScreen {...saved} nextLabel="Receive the next delivery" onNext={() => setSaved(null)} onClose={onClose} />
 	return supplier
-		? <Receive key={supplier} supplier={supplier} powProfileName={powProfileName} warehouses={warehouses} onBack={() => setSupplier(null)} onSaved={setSaved} />
+		? <Receive key={supplier} supplier={supplier} powProfileName={powProfileName} warehouses={warehouses} onBack={() => setSupplier(null)} onSaved={s => { setSaved(s); setSupplier(null) }} />
 		: <SupplierList powProfileName={powProfileName} onOpen={setSupplier} onClose={onClose} />
 }
 

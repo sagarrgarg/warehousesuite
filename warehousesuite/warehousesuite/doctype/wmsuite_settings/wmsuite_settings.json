@@ -12,6 +12,11 @@
   "continuous_manufacturing_default",
   "dispatch_section",
   "dispatch_rest_default",
+  "quick_login_section",
+  "quick_login",
+  "pin_days",
+  "pin_idle_minutes",
+  "quick_login_roles",
   "mobile_interface_section",
   "mobile_grid_layout",
   "stock_validation_section",
@@ -76,6 +81,41 @@
    "options": "Keep pending\nClose the rest",
    "default": "Keep pending",
    "description": "What the Dispatch screen offers first; the dispatch person can change it for each loading. Keep pending: shortages stay for the next truck. Close the rest: nothing stays pending. Takes effect when accounts submits the Delivery Note."
+  },
+  {
+   "fieldname": "quick_login_section",
+   "fieldtype": "Section Break",
+   "label": "Shared Tablets"
+  },
+  {
+   "fieldname": "quick_login",
+   "fieldtype": "Check",
+   "label": "PIN Login on Shared Tablets",
+   "default": "0",
+   "description": "Each user logs in once on a tablet with the ERP password and sets a 4-digit PIN. After that a tap on the name and the PIN is enough. Only for users of a POW Profile with floor roles: Stock User, Manufacturing User, Delivery User, Employee. Only a System Manager can change this section."
+  },
+  {
+   "fieldname": "pin_days",
+   "fieldtype": "Int",
+   "label": "Password Needed Again After (Days)",
+   "default": "7",
+   "depends_on": "eval:doc.quick_login"
+  },
+  {
+   "fieldname": "pin_idle_minutes",
+   "fieldtype": "Int",
+   "label": "Lock When Not Used For (Minutes)",
+   "default": "5",
+   "depends_on": "eval:doc.quick_login",
+   "description": "0: never locks by itself."
+  },
+  {
+   "fieldname": "quick_login_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "More Roles That May Use a PIN",
+   "options": "Has Role",
+   "depends_on": "eval:doc.quick_login",
+   "description": "A user with any role outside the floor roles needs the password. Add a role here only if its users work on the floor. System Manager, accounts, HR and manager roles can not be added."
   },
   {
    "fieldname": "mobile_interface_section",
@@ -203,7 +243,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-29 05:00:00.000000",
+ "modified": "2026-12-29 07:00:00.000000",
  "modified_by": "Administrator",
  "module": "WarehouseSuite",
  "name": "WMSuite Settings",

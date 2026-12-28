@@ -8,6 +8,7 @@ const BATCH_BASE = 'warehousesuite.api.pow_batch_serial'
 const CONT_BASE = 'warehousesuite.api.pow_continuous_mfg'
 const DISPATCH_BASE = 'warehousesuite.api.pow_dispatch'
 const GRN_BASE = 'warehousesuite.api.pow_grn'
+const PIN_BASE = 'warehousesuite.api.pow_quick_login'
 
 export const API = {
 	getProfiles: `${BASE}.get_applicable_pow_profiles`,
@@ -76,6 +77,11 @@ export const API = {
 	getDispatchOrder: `${DISPATCH_BASE}.get_dispatch_order`,
 	getDispatchItems: `${DISPATCH_BASE}.get_dispatch_items`,
 	createDispatch: `${DISPATCH_BASE}.create_dispatch`,
+
+	// PIN login
+	pinLogin: `${PIN_BASE}.login`,
+	setPin: `${PIN_BASE}.set_pin`,
+	forgetPin: `${PIN_BASE}.forget`,
 
 	// GRN
 	getGrnSuppliers: `${GRN_BASE}.get_grn_suppliers`,

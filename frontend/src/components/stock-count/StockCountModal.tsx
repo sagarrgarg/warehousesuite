@@ -3,6 +3,7 @@ import { useFrappeGetCall, useFrappePostCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import { ArrowLeft, PackageSearch, Check, X, Save, Trash2, Plus, ChevronDown, Search, Hash, Minus } from 'lucide-react'
 import { useSaveOnce } from '@/hooks/useSaveOnce'
+import { useDraft } from '@/hooks/useDraft'
 import { API, unwrap, isError, formatPowFetchError } from '@/lib/api'
 import { useCompany } from '@/hooks/useBoot'
 import ConfirmDialog from '@/components/ConfirmDialog'
@@ -10,6 +11,9 @@ import ItemSearchInput from '@/components/shared/ItemSearchInput'
 import type { ProfileWarehouses, StockCountWarehouseItem, DropdownItem, BatchInfo } from '@/types'
 
 const SESSION_NAME = ''
+const KEEP_COUNT_HOURS = 12
+
+interface Count { warehouse: string; qtys: Record<string, number>; manual: StockCountWarehouseItem[] }
 
 function lineKey(item: { item_code: string; batch_no?: string }): string {
 	return item.batch_no ? `${item.item_code}::${item.batch_no}` : item.item_code
@@ -107,8 +111,20 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 	const seen = new Set<string>()
 	const allWarehouses = allWarehouseObjs.filter(w => { if (seen.has(w.warehouse)) return false; seen.add(w.warehouse); return true })
 
-	const [warehouse, setWarehouse] = useState(allWarehouses[0]?.warehouse ?? '')
-	const [physicalQtys, setPhysicalQtys] = useState<Record<string, number>>({})
+	// Kept on the device for this user, so a lock or a reload does not lose a half-finished count.
+	const [count, setCount, dropCount] = useDraft<Count>(`count:${powProfileName}`, { warehouse: allWarehouses[0]?.warehouse ?? '', qtys: {}, manual: [] }, KEEP_COUNT_HOURS)
+	const [resumed, setResumed] = useState(() => Object.keys(count.qtys).length > 0)
+	const warehouse = allWarehouses.some(w => w.warehouse === count.warehouse) ? count.warehouse : allWarehouses[0]?.warehouse ?? ''
+	const physicalQtys = warehouse === count.warehouse ? count.qtys : {}
+	const manualItems = warehouse === count.warehouse ? count.manual : []
+	const here = (c: Count): Count => c.warehouse === warehouse ? c : { warehouse, qtys: {}, manual: [] }
+	const setPhysicalQtys = (next: Record<string, number> | ((p: Record<string, number>) => Record<string, number>)) =>
+		setCount(c => { const now = here(c); return { ...now, qtys: typeof next === 'function' ? next(now.qtys) : next } })
+	const setManualItems = (next: (p: StockCountWarehouseItem[]) => StockCountWarehouseItem[]) => setCount(c => { const now = here(c); return { ...now, manual: next(now.manual) } })
+	const startCount = (wh: string) => {
+		setCount({ warehouse: wh, qtys: {}, manual: [] })
+		setResumed(false); setShowAddItem(false); setItemSearch(''); setActiveKey(null)
+	}
 	const [submitting, setSubmitting] = useState(false)
 	const [showConfirm, setShowConfirm] = useState(false)
 	const [showDeleteDraftConfirm, setShowDeleteDraftConfirm] = useState(false)
@@ -122,7 +138,6 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 	const searchRef = useRef<HTMLInputElement>(null)
 
 	// Manual items
-	const [manualItems, setManualItems] = useState<StockCountWarehouseItem[]>([])
 	const [showAddItem, setShowAddItem] = useState(false)
 	const [addItemCode, setAddItemCode] = useState('')
 	const [addBatchNo, setAddBatchNo] = useState('')
@@ -188,14 +203,10 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 		return () => window.removeEventListener('keydown', onKeyDown, true)
 	}, [open, activeKey])
 
+	// Load draft. What is entered on this device is newer than the saved draft.
+	const entered = Object.keys(physicalQtys).length > 0
 	useEffect(() => {
-		if (!warehouse) return
-		setPhysicalQtys({}); setManualItems([]); setShowAddItem(false); setItemSearch(''); setActiveKey(null)
-	}, [warehouse])
-
-	// Load draft
-	useEffect(() => {
-		if (!hasDraft || !draftInfo?.name || items.length === 0) return
+		if (!hasDraft || !draftInfo?.name || items.length === 0 || entered) return
 		let cancelled = false
 		const loadDraft = async () => {
 			try {
@@ -217,7 +228,7 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 		}
 		loadDraft()
 		return () => { cancelled = true }
-	}, [hasDraft, draftInfo?.name, items.length])
+	}, [hasDraft, draftInfo?.name, items.length, entered])
 
 	// Add item handlers
 	const handleAddItemSelect = useCallback(async (itemCode: string) => {
@@ -298,6 +309,7 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 			if (isError(result)) toast.error(result.message)
 			else {
 				toast.success(result.message || 'Stock count submitted!', result.count_date_formatted ? { description: `Count saved at: ${result.count_date_formatted}` } : undefined)
+				dropCount()
 				onClose()
 			}
 		} catch (err: unknown) { toast.error(formatPowFetchError(err, 'Stock count failed')) }
@@ -319,7 +331,7 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 	const handleDeleteDraft = async () => {
 		if (!draftInfo?.name) return
 		setShowDeleteDraftConfirm(false)
-		try { await deleteDoc({ doctype: 'POW Stock Count', name: draftInfo.name }); setPhysicalQtys({}); mutateDraftCheck(); toast.success('Draft deleted') }
+		try { await deleteDoc({ doctype: 'POW Stock Count', name: draftInfo.name }); startCount(warehouse); mutateDraftCheck(); toast.success('Draft deleted') }
 		catch (err: unknown) { toast.error(formatPowFetchError(err, 'Failed')) }
 	}
 
@@ -345,7 +357,7 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 						</div>
 					</div>
 					<select className="bg-slate-100 dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-600 rounded-lg px-2 py-1.5 text-xs font-bold text-slate-900 dark:text-white max-w-[140px] truncate"
-						value={warehouse} onChange={e => setWarehouse(e.target.value)}>
+						value={warehouse} onChange={e => startCount(e.target.value)}>
 						{allWarehouses.map(w => <option key={w.warehouse} value={w.warehouse}>{shortWh(w.warehouse)}</option>)}
 					</select>
 				</div>
@@ -371,6 +383,12 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 				<div className="mx-4 mt-2 p-3 bg-red-50 border-2 border-red-300 rounded-xl text-sm text-red-700">
 					{itemsFetchErrorText && <p>{itemsFetchErrorText}</p>}
 					{draftCheckErrorText && <p>{draftCheckErrorText}</p>}
+				</div>
+			)}
+			{resumed && (
+				<div className="mx-4 mt-2 flex items-center justify-between gap-3 p-3 bg-amber-50 border-2 border-amber-300 rounded-xl">
+					<p className="text-sm font-bold text-amber-900">Your earlier count goes on. Stock may have moved since.</p>
+					<button type="button" onClick={() => startCount(warehouse)} className="min-h-[44px] px-3 text-sm font-bold text-red-700 shrink-0 touch-manipulation">Start again</button>
 				</div>
 			)}
 			{hasDraft && draftInfo && (

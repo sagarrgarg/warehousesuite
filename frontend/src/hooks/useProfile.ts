@@ -3,10 +3,12 @@ import { useAtom } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
 import { useEffect } from 'react'
 import { API } from '@/lib/api'
+import { pageUser } from '@/lib/session'
 import type { POWProfile, ProfileOperations, ProfileWarehouses } from '@/types'
 
-const selectedProfileAtom = atomWithStorage<string | null>('pow-selected-profile', null)
-const defaultWarehouseAtom = atomWithStorage<string | null>('pow-default-warehouse', null)
+// Per user: on a shared tablet the next one must not start in the last one's profile.
+const selectedProfileAtom = atomWithStorage<string | null>(`pow-selected-profile:${pageUser()}`, null)
+const defaultWarehouseAtom = atomWithStorage<string | null>(`pow-default-warehouse:${pageUser()}`, null)
 
 export function useProfiles() {
 	const { data, error, isLoading } = useFrappeGetCall<{ message: POWProfile[] }>(API.getProfiles)
@@ -22,7 +24,7 @@ export function useSelectedProfile() {
 		if (isLoading || profiles.length === 0) return
 		if (profiles.length === 1) {
 			setSelectedProfileName(profiles[0].name)
-		} else if (selectedProfileName && !profiles.find(p => p.name === selectedProfileName)) {
+		} else if (!profiles.find(p => p.name === selectedProfileName)) {
 			setSelectedProfileName(profiles[0].name)
 		}
 	}, [profiles, isLoading, selectedProfileName, setSelectedProfileName])

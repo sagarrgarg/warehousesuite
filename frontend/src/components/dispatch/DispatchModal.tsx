@@ -4,6 +4,7 @@ import { Check, ChevronRight, Plus, Search, Truck, X } from 'lucide-react'
 import { API, formatPowFetchError, unwrap } from '@/lib/api'
 import { DoneScreen, ScreenHeader as Header, SCREEN, TextField as Text } from '@/components/shared/FloorScreen'
 import { useSaveOnce } from '@/hooks/useSaveOnce'
+import { useOpenScreen } from '@/hooks/useOpenScreen'
 import { listDrafts, useDraft } from '@/hooks/useDraft'
 import DispatchLine, { kindOf, type Kind, type LineEntry, type OrderLine } from './DispatchLine'
 import ItemPickerSheet, { type PickedItem } from '@/components/shared/ItemPickerSheet'
@@ -38,11 +39,12 @@ const draftKey = (profile: string, order: string) => `dispatch:${profile}:${orde
 interface Props { onClose: () => void; powProfileName: string }
 
 export default function DispatchModal({ onClose, powProfileName }: Props) {
-	const [order, setOrder] = useState<string | null>(null)
+	const [order, setOrder] = useOpenScreen('dispatch')
 	const [saved, setSaved] = useState<{ note: string; customer: string } | null>(null)
-	if (saved) return <DoneScreen text={`${saved.customer} · draft ${saved.note}`} nextLabel="Load the next party" onNext={() => { setSaved(null); setOrder(null) }} onClose={onClose} />
+	const onSaved = (note: string, customer: string) => { setSaved({ note, customer }); setOrder(null) }
+	if (saved) return <DoneScreen text={`${saved.customer} · draft ${saved.note}`} nextLabel="Load the next party" onNext={() => setSaved(null)} onClose={onClose} />
 	return order
-		? <LoadOrder key={order} salesOrder={order} powProfileName={powProfileName} onBack={() => setOrder(null)} onSaved={(note, customer) => setSaved({ note, customer })} />
+		? <LoadOrder key={order} salesOrder={order} powProfileName={powProfileName} onBack={() => setOrder(null)} onSaved={onSaved} />
 		: <OrderList powProfileName={powProfileName} onOpen={setOrder} onClose={onClose} />
 }
 

@@ -7,6 +7,8 @@ import { usePendingPowReceives } from '@/hooks/usePendingPowReceives'
 import { usePendingWorkOrders } from '@/hooks/usePendingWorkOrders'
 import { useCompany } from '@/hooks/useBoot'
 import ProfileSwitcher from '@/components/layout/ProfileSwitcher'
+import UserMenu from '@/components/session/UserMenu'
+import { useOpenScreen } from '@/hooks/useOpenScreen'
 import QzStatusDot from '@/components/layout/QzStatusDot'
 import ActionGrid from '@/components/layout/ActionGrid'
 import PendingMaterialRequestsPanel from '@/components/dashboard/PendingMaterialRequestsPanel'
@@ -165,7 +167,7 @@ export default function Dashboard() {
   }, [selectedProfileName])
 
   // Modal state
-  const [activeModal, setActiveModal] = useState<ModalType>(null)
+  const [activeModal, setActiveModal] = useOpenScreen<NonNullable<ModalType>>('modal', m => ['dispatch', 'grn', 'stock-count'].includes(m))
   const [fulfillMR, setFulfillMR] = useState<string | null>(null)
   const [showRaiseMR, setShowRaiseMR] = useState(false)
 
@@ -317,6 +319,7 @@ export default function Dashboard() {
           <Warehouse className="w-10 h-10 text-slate-500 mx-auto mb-3" />
           <h2 className="text-sm font-bold text-slate-700 dark:text-slate-200 mb-1">No profiles assigned</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">Ask your administrator to assign a POW Profile to your account.</p>
+          <div className="mt-4 flex justify-center"><UserMenu /></div>
         </div>
       </div>
     )
@@ -431,6 +434,7 @@ export default function Dashboard() {
               {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
             <ProfileSwitcher profiles={profiles} selectedProfileName={selectedProfileName} onSelect={setSelectedProfileName} />
+            <UserMenu />
           </div>
         </div>
       </header>

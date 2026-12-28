@@ -6,3 +6,4 @@
 # Patches added in this section will be executed after doctypes are migrated
 warehousesuite.patches.v1.add_dispatch_fields
 warehousesuite.patches.v1.add_grn_fields
+warehousesuite.patches.v1.set_quick_login_defaults

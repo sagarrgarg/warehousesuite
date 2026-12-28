@@ -1,0 +1,107 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-29 06:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "device",
+  "last_used",
+  "password_on",
+  "failures",
+  "tablet",
+  "pin_hash",
+  "password_mark"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "device",
+   "fieldtype": "Data",
+   "label": "Device",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_used",
+   "fieldtype": "Datetime",
+   "label": "Last Used",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "password_on",
+   "fieldtype": "Datetime",
+   "label": "Last ERP Login on this Tablet",
+   "read_only": 1
+  },
+  {
+   "fieldname": "failures",
+   "fieldtype": "Int",
+   "label": "Wrong PINs",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "tablet",
+   "fieldtype": "Data",
+   "label": "Tablet",
+   "search_index": 1,
+   "in_standard_filter": 1,
+   "description": "The same on every row of one tablet. For a lost tablet, delete all its rows.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pin_hash",
+   "fieldtype": "Small Text",
+   "label": "PIN Hash",
+   "hidden": 1,
+   "print_hide": 1,
+   "report_hide": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "password_mark",
+   "fieldtype": "Data",
+   "label": "Password Mark",
+   "hidden": 1,
+   "print_hide": 1,
+   "report_hide": 1,
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-29 06:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Warehousesuite",
+ "name": "POW Quick Login",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "delete": 1,
+   "report": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "autoname": "hash",
+ "in_create": 1,
+ "description": "PINs of WarehouseSuite on shared tablets. Delete a row to stop that PIN."
+}

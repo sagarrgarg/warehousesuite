@@ -254,7 +254,7 @@ ignore_links_on_cancel = ["POW Stock Concern", "Stock Entry"]
 
 # Request Events
 # ----------------
-# before_request = ["warehousesuite.utils.before_request"]
+before_request = ["warehousesuite.services.pow_quick_login.check_page_user"]
 # after_request = ["warehousesuite.utils.after_request"]
 
 # Job Events
@@ -288,6 +288,8 @@ ignore_links_on_cancel = ["POW Stock Concern", "Stock Entry"]
 
 # Authentication and authorization
 # --------------------------------
+
+on_session_creation = "warehousesuite.services.pow_quick_login.after_login"
 
 # auth_hooks = [
 # 	"warehousesuite.auth.validate"

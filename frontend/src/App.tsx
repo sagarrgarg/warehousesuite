@@ -6,11 +6,17 @@ import ErrorBoundary from './components/ErrorBoundary'
 import Dashboard from './pages/Dashboard'
 import Analytics from './pages/Analytics'
 import SOTracker from './pages/SOTracker'
+import IdleLock from './components/session/IdleLock'
+import Who from './components/session/Who'
+import { isGuest, quick } from './lib/session'
 
 function App() {
 	const [isReady, setIsReady] = useState(false)
 
+	const names = isGuest && !!quick?.people.length
+
 	useEffect(() => {
+		if (names) return
 		const userId = document.cookie?.split('; ')
 			.find(row => row.startsWith('user_id='))?.split('=')[1]?.trim()
 
@@ -21,11 +27,12 @@ function App() {
 			}
 		}
 		setIsReady(true)
-	}, [])
+	}, [names])
 
 	const boot = (window as any).frappe?.boot
 	const siteName = typeof boot?.sitename === 'string' ? boot.sitename : import.meta.env.VITE_SITE_NAME
 
+	if (names) return <Who />
 	if (!isReady) return null
 
 	return (
@@ -42,6 +49,7 @@ function App() {
 						<Route path="*" element={<Navigate to="/" />} />
 					</Routes>
 				</BrowserRouter>
+				<IdleLock />
 				<Toaster richColors theme='light' position="top-center" />
 			</ErrorBoundary>
 		</FrappeProvider>
