@@ -4,6 +4,9 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import cint
+
+VALID_SOP_MODES = ("Off", "Warn only", "Block")
 
 
 class WMSuiteSettings(Document):
@@ -12,6 +15,8 @@ class WMSuiteSettings(Document):
 	def validate(self):
 		"""Validate WMSuite Settings"""
 		self.validate_value_difference()
+		self.validate_sop_mode()
+		self.validate_sop_settings_permission()
 		self.validate_roles()
 
 	def validate_value_difference(self):
@@ -19,12 +24,58 @@ class WMSuiteSettings(Document):
 		if self.disallow_value_difference and self.max_value_difference < 0:
 			frappe.throw(_("Maximum Value Difference cannot be negative"))
 
+	def validate_sop_mode(self):
+		"""Validate SOP enforcement mode selection"""
+		mode = getattr(self, "sop_enforcement_mode", None) or "Off"
+		if mode not in VALID_SOP_MODES:
+			frappe.throw(_("Invalid SOP Enforcement Mode: {0}").format(mode))
+
+	def validate_sop_settings_permission(self):
+		"""Only Administrator or System Manager may modify SOP enforcement controls."""
+		if frappe.flags.in_install or frappe.flags.in_migrate:
+			return
+		if not self.meta.has_field("sop_enforcement_mode"):
+			return
+		user = frappe.session.user
+		if user == "Administrator" or "System Manager" in frappe.get_roles(user):
+			return
+
+		prev_mode = frappe.db.get_single_value("WMSuite Settings", "sop_enforcement_mode") or "Off"
+		curr_mode = getattr(self, "sop_enforcement_mode", None) or "Off"
+		prev_roles = sorted(
+			frappe.get_all(
+				"Has Role",
+				filters={
+					"parent": "WMSuite Settings",
+					"parenttype": "WMSuite Settings",
+					"parentfield": "sop_override_roles",
+				},
+				pluck="role",
+			)
+		)
+		curr_roles = sorted(set(self._extract_roles(getattr(self, "sop_override_roles", None) or [])))
+
+		if curr_mode != prev_mode or curr_roles != prev_roles:
+			frappe.throw(
+				_("Only System Manager can modify Stock Entry SOP enforcement settings."),
+				frappe.PermissionError,
+			)
+
+		from warehousesuite.utils.pow_transit import is_transit_compulsory
+
+		if bool(cint(self.auto_set_transit)) != is_transit_compulsory():
+			frappe.throw(
+				_("Only System Manager can change whether transfers must go through transit."),
+				frappe.PermissionError,
+			)
+
 	def validate_roles(self):
 		"""Validate role settings"""
-		# Validate override roles
-		if hasattr(self, "override_roles") and self.override_roles:
-			roles = self._extract_roles(self.override_roles)
-			for role in roles:
+		for fieldname in ("override_roles", "sop_override_roles"):
+			roles_val = getattr(self, fieldname, None)
+			if not roles_val:
+				continue
+			for role in self._extract_roles(roles_val):
 				if not frappe.db.exists("Role", role):
 					frappe.throw(_("Role '{0}' does not exist").format(role))
 
@@ -38,12 +89,15 @@ class WMSuiteSettings(Document):
 	@frappe.whitelist()
 	def get_settings(self):
 		"""Get WMSuite settings as dictionary"""
+		from warehousesuite.utils.pow_transit import is_transit_compulsory
+
 		return {
-			"auto_set_transit": getattr(self, "auto_set_transit", 1),
+			"auto_set_transit": 1 if is_transit_compulsory() else 0,
 			"enable_warehouse_filtering": getattr(self, "enable_warehouse_filtering", 1),
 			"disallow_value_difference": getattr(self, "disallow_value_difference", 1),
 			"max_value_difference": getattr(self, "max_value_difference", 0),
 			"override_roles": getattr(self, "override_roles", ""),
+			"sop_enforcement_mode": getattr(self, "sop_enforcement_mode", None) or "Off",
 			"enable_barcode_scanning": getattr(self, "enable_barcode_scanning", 1),
 			"auto_refresh_interval": getattr(self, "auto_refresh_interval", 30),
 			"max_label_quantity": getattr(self, "max_label_quantity", 100),

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { useFrappeGetCall, useFrappePostCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import { ArrowLeft, PackageSearch, Check, X, Save, Trash2, Plus, ChevronDown, Search, Hash, Minus } from 'lucide-react'
+import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { API, unwrap, isError, formatPowFetchError } from '@/lib/api'
 import { useCompany } from '@/hooks/useBoot'
 import ConfirmDialog from '@/components/ConfirmDialog'
@@ -102,7 +103,7 @@ interface Props { open: boolean; onClose: () => void; warehouses: ProfileWarehou
 export default function StockCountModal({ open, onClose, warehouses, powProfileName }: Props) {
 	const company = useCompany()
 
-	const allWarehouseObjs = [...warehouses.source_warehouses, ...warehouses.target_warehouses]
+	const allWarehouseObjs = warehouses.source_warehouses
 	const seen = new Set<string>()
 	const allWarehouses = allWarehouseObjs.filter(w => { if (seen.has(w.warehouse)) return false; seen.add(w.warehouse); return true })
 
@@ -142,7 +143,7 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 
 	const { data: draftCheck, mutate: mutateDraftCheck, error: draftCheckError } = useFrappeGetCall<{ message: { has_draft: boolean; draft_info: { name: string } | null } }>(
 		API.checkExistingDraft,
-		warehouse ? { warehouse, session_name: SESSION_NAME } : undefined,
+		warehouse ? { warehouse, session_name: SESSION_NAME, pow_profile: powProfileName ?? undefined } : undefined,
 		warehouse ? undefined : null,
 	)
 	const itemsFetchErrorText = warehouse && itemsFetchError ? formatPowFetchError(itemsFetchError, 'Could not load items') : null
@@ -260,8 +261,8 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 		setActiveKey(null)
 	}
 
-	const { call: submitCount } = useFrappePostCall(API.createAndSubmitStockCount)
-	const { call: submitMatch } = useFrappePostCall(API.createStockMatchEntry)
+	const { call: submitCount } = useSaveOnce(API.createAndSubmitStockCount)
+	const { call: submitMatch } = useSaveOnce(API.createStockMatchEntry)
 	const { call: saveDraft } = useFrappePostCall(API.saveDraft)
 	const { call: deleteDoc } = useFrappePostCall(API.deleteDoc)
 

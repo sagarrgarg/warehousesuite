@@ -2,9 +2,8 @@
 Sales Order pending-delivery reports for POW dashboard.
 
 Correctness notes (vs raw SQL often copied from desk):
-- ``delivered_qty`` on Sales Order Item is in **stock UOM**, same as ``stock_qty``.
-  Using ``qty - delivered_qty`` mixes transaction UOM with stock UOM when they differ.
-  We therefore use ``pending_qty = stock_qty - delivered_qty`` (clamped at 0).
+- ``delivered_qty`` on Sales Order Item is in the unit of the order line, like ``qty``.
+  Pending is worked out there (``pow_so_pending``) and then shown in stock units.
 - Summary report groups by ``stock_uom`` (must match the aggregated pending column).
 - Rows are limited to **POW Profile warehouse scope**: each source/target root on the
   profile expands to non-group descendants (``get_all_child_warehouses``), excluding
@@ -19,6 +18,8 @@ Performance:
 import frappe
 from frappe import _
 from frappe.utils import cint, flt
+
+from warehousesuite.utils.pow_so_pending import pending_expr
 
 # Mirror common "open for fulfilment" filter; excludes fully billed-only states.
 _EXCLUDED_SO_STATUSES = (
@@ -166,6 +167,7 @@ def search_customers_for_so_report(company, txt=None, allowed_warehouses=None):
 		frappe.throw(_("company is required"))
 
 	status_ph = ", ".join(["%s"] * len(_EXCLUDED_SO_STATUSES))
+	pending = pending_expr("so_item2")
 	wh_sql, wh_params = _warehouse_scope_sql(allowed_warehouses or [], "so2", "so_item2")
 
 	params = [company, *_EXCLUDED_SO_STATUSES, *wh_params]
@@ -192,11 +194,7 @@ def search_customers_for_so_report(company, txt=None, allowed_warehouses=None):
 		"      AND so2.company = %s "
 		"      AND so2.docstatus = 1 "
 		"      AND so2.status NOT IN (" + status_ph + ") "
-		"      AND IFNULL(so_item2.stock_qty, 0) > IFNULL(so_item2.delivered_qty, 0) "
-		+ wh_sql
-		+ " ) "
-		+ search_sql
-		+ " ORDER BY c.customer_name LIMIT 80"
+		"      AND " + pending + " > 0 " + wh_sql + " ) " + search_sql + " ORDER BY c.customer_name LIMIT 80"
 	)
 	rows = frappe.db.sql(sql, params, as_dict=True)
 	return rows
@@ -217,6 +215,7 @@ def search_items_for_so_report(company, txt=None, allowed_warehouses=None):
 		frappe.throw(_("company is required"))
 
 	status_ph = ", ".join(["%s"] * len(_EXCLUDED_SO_STATUSES))
+	pending = pending_expr("so_item")
 	wh_sql, wh_params = _warehouse_scope_sql(allowed_warehouses or [], "so", "so_item")
 	like = _like_wrap(txt)
 	like_sql = ""
@@ -238,11 +237,7 @@ def search_items_for_so_report(company, txt=None, allowed_warehouses=None):
 		"  AND so.company = %s "
 		"  AND so.docstatus = 1 "
 		"  AND so.status NOT IN (" + status_ph + ") "
-		"  AND IFNULL(so_item.stock_qty, 0) > IFNULL(so_item.delivered_qty, 0) "
-		+ wh_sql
-		+ like_sql
-		+ " ORDER BY item.item_name LIMIT "
-		+ limit
+		"  AND " + pending + " > 0 " + wh_sql + like_sql + " ORDER BY item.item_name LIMIT " + limit
 	)
 	rows = frappe.db.sql(sql, params, as_dict=True)
 	return rows
@@ -292,6 +287,7 @@ def get_so_pending_delivery_lines(
 
 	remark_expr = _remark_sql_expression()
 	status_ph = ", ".join(["%s"] * len(_EXCLUDED_SO_STATUSES))
+	pending = pending_expr("so_item")
 	extra_sql, extra_params = _filters_sql(filters)
 	wh_sql, wh_params = _warehouse_scope_sql(allowed_warehouses or [])
 
@@ -303,7 +299,7 @@ def get_so_pending_delivery_lines(
 		"WHERE so.docstatus = 1 "
 		"  AND so.company = %s "
 		"  AND so.status NOT IN (" + status_ph + ") "
-		"  AND IFNULL(so_item.stock_qty, 0) > IFNULL(so_item.delivered_qty, 0) " + extra_sql + wh_sql
+		"  AND " + pending + " > 0 " + extra_sql + wh_sql
 	)
 	base_params = [company, *_EXCLUDED_SO_STATUSES, *extra_params, *wh_params]
 
@@ -315,8 +311,8 @@ def get_so_pending_delivery_lines(
 		"  so_item.item_code, so_item.item_name, so_item.qty AS sale_qty, "
 		"  so_item.uom AS sale_uom, IFNULL(so_item.conversion_factor, 1) AS conversion_factor, "
 		"  IFNULL(so_item.stock_qty, 0) AS stock_qty, so_item.stock_uom, "
-		"  IFNULL(so_item.delivered_qty, 0) AS delivered_qty, "
-		"  GREATEST(IFNULL(so_item.stock_qty, 0) - IFNULL(so_item.delivered_qty, 0), 0) AS pending_qty, "
+		"  IFNULL(so_item.delivered_qty, 0) * IFNULL(so_item.conversion_factor, 1) AS delivered_qty, "
+		"  " + pending + " * IFNULL(so_item.conversion_factor, 1) AS pending_qty, "
 		"  so_item.delivery_date, so.transaction_date, "
 		"  " + remark_expr + " AS remark, "
 		"  IFNULL(u.full_name, so.owner) AS created_by, so.customer AS customer_no "
@@ -327,7 +323,9 @@ def get_so_pending_delivery_lines(
 		"WHERE so.docstatus = 1 "
 		"  AND so.company = %s "
 		"  AND so.status NOT IN (" + status_ph + ") "
-		"  AND IFNULL(so_item.stock_qty, 0) > IFNULL(so_item.delivered_qty, 0) "
+		"  AND "
+		+ pending
+		+ " > 0 "
 		+ extra_sql
 		+ wh_sql
 		+ " ORDER BY so.transaction_date DESC, so.name, so_item.idx LIMIT %s OFFSET %s"
@@ -378,6 +376,7 @@ def get_so_pending_delivery_summary(
 	start, page_length = _normalize_paging(start, page_length)
 
 	status_ph = ", ".join(["%s"] * len(_EXCLUDED_SO_STATUSES))
+	pending = pending_expr("so_item")
 	extra_sql, extra_params = _filters_sql(filters)
 	wh_sql, wh_params = _warehouse_scope_sql(allowed_warehouses or [])
 	base_params = [company, *_EXCLUDED_SO_STATUSES, *extra_params, *wh_params]
@@ -391,7 +390,7 @@ def get_so_pending_delivery_summary(
 		"WHERE so.docstatus = 1 "
 		"  AND so.company = %s "
 		"  AND so.status NOT IN (" + status_ph + ") "
-		"  AND IFNULL(so_item.stock_qty, 0) > IFNULL(so_item.delivered_qty, 0) " + extra_sql + wh_sql
+		"  AND " + pending + " > 0 " + extra_sql + wh_sql
 	)
 
 	total_sql = (
@@ -405,7 +404,7 @@ def get_so_pending_delivery_summary(
 		"SELECT IFNULL(MAX(item.item_group), '') AS item_group, "
 		"  so_item.item_code, "
 		"  IFNULL(MAX(item.item_name), MAX(so_item.item_name)) AS item_name, "
-		"  SUM(GREATEST(IFNULL(so_item.stock_qty, 0) - IFNULL(so_item.delivered_qty, 0), 0)) AS total_pending_qty, "
+		"  SUM(" + pending + " * IFNULL(so_item.conversion_factor, 1)) AS total_pending_qty, "
 		"  MAX(so_item.stock_uom) AS uom " + inner_from + " GROUP BY so_item.item_code, so_item.stock_uom "
 		"ORDER BY so_item.item_code "
 		"LIMIT %s OFFSET %s"

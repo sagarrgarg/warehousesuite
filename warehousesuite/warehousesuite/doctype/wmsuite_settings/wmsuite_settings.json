@@ -10,12 +10,17 @@
   "show_material_request_panel",
   "manufacturing_mode_section",
   "continuous_manufacturing_default",
+  "dispatch_section",
+  "dispatch_rest_default",
   "mobile_interface_section",
   "mobile_grid_layout",
   "stock_validation_section",
   "disallow_value_difference",
   "max_value_difference",
   "override_roles",
+  "stock_entry_sop_section",
+  "sop_enforcement_mode",
+  "sop_override_roles",
   "submission_control_section",
   "enable_barcode_scanning",
   "auto_refresh_interval",
@@ -36,9 +41,9 @@
   {
    "fieldname": "auto_set_transit",
    "fieldtype": "Check",
-   "label": "Auto Set Transit for Material Transfer",
+   "label": "Stock Transfers Must Go Through Transit",
    "default": 1,
-   "description": "Automatically set transit warehouse for material transfers"
+   "description": "On: every transfer goes to the transit warehouse and has to be received. Off: stock may move directly to the target. Stock already in transit can still be received after switching off. Only a System Manager can change this."
   },
   {
    "fieldname": "show_material_request_panel",
@@ -58,6 +63,19 @@
    "label": "Continuous Manufacturing (Global Default)",
    "default": 0,
    "description": "Default for new POW Profiles. Per-profile flag still wins. When ON, POW dashboard shows the continuous Consume + Finish flow instead of the batch Manufacture flow. Requires Manufacturing Settings → material_consumption + get_rm_cost_from_consumption_entry."
+  },
+  {
+   "fieldname": "dispatch_section",
+   "fieldtype": "Section Break",
+   "label": "Dispatch"
+  },
+  {
+   "fieldname": "dispatch_rest_default",
+   "fieldtype": "Select",
+   "label": "Rest of the Order After Loading",
+   "options": "Keep pending\nClose the rest",
+   "default": "Keep pending",
+   "description": "What the Dispatch screen offers first; the dispatch person can change it for each loading. Keep pending: shortages stay for the next truck. Close the rest: nothing stays pending. Takes effect when accounts submits the Delivery Note."
   },
   {
    "fieldname": "mobile_interface_section",
@@ -98,6 +116,27 @@
    "options": "Has Role",
    "depends_on": "eval:doc.disallow_value_difference",
    "description": "Roles that can bypass value difference restrictions"
+  },
+  {
+   "fieldname": "stock_entry_sop_section",
+   "fieldtype": "Section Break",
+   "label": "Stock Entry SOP & Ownership Guard"
+  },
+  {
+   "fieldname": "sop_enforcement_mode",
+   "fieldtype": "Select",
+   "label": "SOP Enforcement Mode",
+   "options": "Off\nWarn only\nBlock",
+   "default": "Off",
+   "description": "Off: disabled. Warn only: allows Stock Entry while showing warnings and logging violations. Block: rejects Stock Entries violating In-Transit SOP or POW Profile warehouse ownership."
+  },
+  {
+   "fieldname": "sop_override_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "SOP Override Roles",
+   "options": "Has Role",
+   "depends_on": "eval:doc.sop_enforcement_mode && doc.sop_enforcement_mode !== 'Off'",
+   "description": "Roles exempt from Stock Entry SOP & POW Profile ownership checks (can post Desk Stock Entries even without a POW Profile)."
   },
   {
    "fieldname": "submission_control_section",
@@ -164,12 +203,24 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-04-15 00:00:00.000000",
+ "modified": "2026-12-29 05:00:00.000000",
  "modified_by": "Administrator",
  "module": "WarehouseSuite",
  "name": "WMSuite Settings",
  "owner": "Administrator",
  "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
   {
    "create": 1,
    "delete": 1,

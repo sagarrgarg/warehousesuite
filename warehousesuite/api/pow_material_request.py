@@ -8,6 +8,7 @@ this module is a thin auth + parsing layer.
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 from warehousesuite.services.pow_material_request_service import (
 	create_transfer_from_mr,
@@ -20,43 +21,29 @@ from warehousesuite.services.pow_material_request_service import (
 
 @frappe.whitelist()
 def get_pending_transfer_material_requests(warehouses=None, pow_profile=None):
-	"""List submitted Material Transfer MRs with remaining qty.
+	"""List submitted Material Transfer MRs scoped to the user's POW profile.
 
-	Args:
-	    warehouses: JSON array of warehouse names for scope filtering (legacy).
-	    pow_profile: POW Profile name — used to derive warehouse scope
-	                 server-side, ignoring client ``warehouses`` when set.
-
-	Returns:
-	    list of MR summary dicts with nested line data.
+	``warehouses`` is ignored (scope comes from ``pow_profile``); kept so older clients do not break.
 	"""
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
+	from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		return get_pending_transfer_requests(warehouses=allowed or [])
-
-	wh_list = _parse_list(warehouses)
-	return get_pending_transfer_requests(warehouses=wh_list or None)
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source")
+	return get_pending_transfer_requests(warehouses=allowed or [])
 
 
 @frappe.whitelist()
-def get_material_request_fulfillment_options(mr_name, profile_warehouses=None):
+def get_material_request_fulfillment_options(mr_name, profile_warehouses=None, pow_profile=None):
 	"""Return per-line fulfillment candidates with available stock.
 
-	Args:
-	    mr_name: Material Request name (required)
-	    profile_warehouses: JSON array of source warehouses the user can
-	                        send from (from POW profile).
-
-	Returns:
-	    list of dicts per MR line with candidate warehouse options.
+	``profile_warehouses`` is ignored (scope comes from ``pow_profile``); kept so older clients do not break.
 	"""
 	if not mr_name:
 		frappe.throw(_("mr_name is required"))
 
-	wh_list = _parse_list(profile_warehouses)
-	return get_fulfillment_options(mr_name, profile_warehouses=wh_list or None)
+	from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
+
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="material_transfer")
+	return get_fulfillment_options(mr_name, profile_warehouses=allowed or [])
 
 
 @frappe.whitelist()
@@ -71,6 +58,8 @@ def create_transfer_from_material_request(
 	pow_profile=None,
 	allow_insufficient_stock=False,
 	batch_serial_data=None,
+	via_transit=None,
+	request_id=None,
 ):
 	"""Create a Material Transfer Stock Entry linked to MR lines.
 
@@ -87,17 +76,29 @@ def create_transfer_from_material_request(
 	Returns:
 	    dict with status, stock_entry, message.
 	"""
-	if not mr_name or not source_warehouse or not in_transit_warehouse or not target_warehouse:
-		frappe.throw(_("mr_name, source_warehouse, in_transit_warehouse, and target_warehouse are required"))
+	if not mr_name or not source_warehouse or not target_warehouse:
+		frappe.throw(_("mr_name, source_warehouse and target_warehouse are required"))
 
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		get_pow_profile_delivery_warehouse_scope,
+		validate_pow_profile_access,
+	)
+
+	profile, source_allowed = validate_pow_profile_access(
+		pow_profile, scope="source", operation="material_transfer"
+	)
+	assert_warehouses_in_scope([source_warehouse], source_allowed, label="Source warehouse")
+	delivery_allowed = get_pow_profile_delivery_warehouse_scope(pow_profile)
+	assert_warehouses_in_scope([target_warehouse], delivery_allowed, label="Target warehouse")
+	in_transit_warehouse = in_transit_warehouse or profile.in_transit_warehouse
+	if profile.in_transit_warehouse and in_transit_warehouse != profile.in_transit_warehouse:
+		frappe.throw(
+			_("In-Transit warehouse '{0}' does not match POW Profile '{1}'.").format(
+				in_transit_warehouse, pow_profile
+			),
+			frappe.PermissionError,
 		)
-
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		assert_warehouses_in_scope([source_warehouse, target_warehouse], allowed, label="Warehouse")
 
 	parsed_items = frappe.parse_json(items) if isinstance(items, str) else items
 
@@ -105,25 +106,32 @@ def create_transfer_from_material_request(
 		frappe.parse_json(batch_serial_data) if isinstance(batch_serial_data, str) else batch_serial_data
 	)
 
-	return create_transfer_from_mr(
-		mr_name=mr_name,
-		source_warehouse=source_warehouse,
-		in_transit_warehouse=in_transit_warehouse,
-		target_warehouse=target_warehouse,
-		items=parsed_items,
-		company=company,
-		remarks=remarks,
-		allow_insufficient_stock=bool(allow_insufficient_stock),
-		batch_serial_data=parsed_bs_data,
+	from warehousesuite.utils.pow_requests import run_once
+
+	return run_once(
+		request_id,
+		lambda: create_transfer_from_mr(
+			mr_name=mr_name,
+			source_warehouse=source_warehouse,
+			in_transit_warehouse=in_transit_warehouse,
+			target_warehouse=target_warehouse,
+			items=parsed_items,
+			company=company,
+			remarks=remarks,
+			allow_insufficient_stock=bool(cint(allow_insufficient_stock)),
+			batch_serial_data=parsed_bs_data,
+			via_transit=via_transit,
+		),
 	)
 
 
 @frappe.whitelist()
-def get_pending_pow_receives(default_warehouse):
+def get_pending_pow_receives(default_warehouse, pow_profile=None):
 	"""Return pending transfer receives for a warehouse.
 
 	Args:
 	    default_warehouse: destination warehouse name
+	    pow_profile: POW Profile (required); receives are limited to its warehouses
 
 	Returns:
 	    list of receive group dicts.
@@ -131,7 +139,7 @@ def get_pending_pow_receives(default_warehouse):
 	if not default_warehouse:
 		frappe.throw(_("default_warehouse is required"))
 
-	return get_pending_receives(default_warehouse=default_warehouse)
+	return get_pending_receives(default_warehouse=default_warehouse, pow_profile=pow_profile)
 
 
 @frappe.whitelist()
@@ -167,17 +175,18 @@ def create_material_transfer_request(
 	if mr_type == "Material Transfer" and not target_warehouse:
 		frappe.throw(_("target_warehouse is required for Material Transfer"))
 
-	if pow_profile and target_warehouse:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		get_pow_profile_delivery_warehouse_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		wh_to_check = [target_warehouse]
-		if from_warehouse:
-			wh_to_check.append(from_warehouse)
-		assert_warehouses_in_scope(wh_to_check, allowed, label="Warehouse")
+	_p, source_allowed = validate_pow_profile_access(pow_profile, scope="source")
+	if target_warehouse:
+		assert_warehouses_in_scope([target_warehouse], source_allowed, label="Target warehouse")
+	if from_warehouse:
+		delivery_allowed = get_pow_profile_delivery_warehouse_scope(pow_profile)
+		assert_warehouses_in_scope([from_warehouse], delivery_allowed, label="Source warehouse")
 
 	parsed_items = frappe.parse_json(items) if isinstance(items, str) else items
 
@@ -190,19 +199,3 @@ def create_material_transfer_request(
 		remarks=remarks,
 		request_type=mr_type,
 	)
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _parse_list(val):
-	"""Parse a value that may be JSON string, Python list, or None."""
-	if not val:
-		return []
-	if isinstance(val, str):
-		return frappe.parse_json(val) or []
-	if isinstance(val, (list, tuple)):
-		return list(val)
-	return []

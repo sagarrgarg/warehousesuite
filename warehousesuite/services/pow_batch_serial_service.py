@@ -1,6 +1,7 @@
 """Batch and serial number lookup service for POW operations."""
 
 import frappe
+from frappe import _
 from frappe.utils import flt, nowdate
 
 
@@ -123,3 +124,71 @@ def create_serial_and_batch_bundle(
 
 	sbb.save(ignore_permissions=True)
 	return sbb.name
+
+
+def group_batch_serial_entries(entries):
+	"""Merge a screen's batch / serial picks into one entry per batch.
+
+	Serial numbers arrive one per entry; a stock row takes them as one text, a line each.
+	"""
+	if isinstance(entries, dict):
+		entries = [entries]
+	groups = {}
+	for entry in entries or []:
+		qty = flt(entry.get("qty"))
+		if qty <= 0 and not entry.get("serial_no"):
+			continue
+		group = groups.setdefault(entry.get("batch_no") or None, {"qty": 0.0, "serials": []})
+		group["qty"] += qty or 1.0
+		if entry.get("serial_no"):
+			group["serials"].append(str(entry["serial_no"]).strip())
+	return [
+		{"batch_no": batch_no, "serial_no": "\n".join(g["serials"]) or None, "qty": flt(g["qty"], 6)}
+		for batch_no, g in groups.items()
+	]
+
+
+def assert_batch_qty_matches(item_code, entries, qty):
+	total = flt(sum(flt(e["qty"]) for e in entries), 6)
+	if abs(total - flt(qty)) > 0.001:
+		frappe.throw(
+			_("{0}: the chosen batches add up to {1}, but the quantity is {2}.").format(
+				item_code, total, flt(qty)
+			)
+		)
+
+
+def apply_batch_serial_selection(doc, selections, skip=None):
+	"""Put the picked batches on the item rows of a Stock Entry, one row per batch.
+
+	Args:
+	    doc: unsaved Stock Entry.
+	    selections: {item_code: [{batch_no, serial_no, qty}]}.
+	    skip: optional function(row) telling which rows to leave alone.
+	"""
+	if not selections:
+		return
+
+	rows = []
+	for row in list(doc.items):
+		entries = [] if skip and skip(row) else group_batch_serial_entries(selections.get(row.item_code))
+		if not entries:
+			rows.append(row)
+			continue
+		if len(entries) > 1:
+			assert_batch_qty_matches(row.item_code, entries, row.qty)
+
+		total = flt(row.qty)
+		for i, entry in enumerate(entries):
+			target = row if i == 0 else frappe.copy_doc(row)
+			target.qty = total if len(entries) == 1 else entry["qty"]
+			target.transfer_qty = flt(target.qty * (flt(row.conversion_factor) or 1))
+			target.batch_no = entry["batch_no"]
+			target.serial_no = entry["serial_no"]
+			target.use_serial_batch_fields = 1
+			rows.append(target)
+
+	doc.set("items", [])
+	for i, row in enumerate(rows, start=1):
+		row.idx = i
+		doc.append("items", row)

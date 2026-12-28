@@ -52,6 +52,44 @@ def setup_custom_fields():
 				"module": "Warehousesuite",
 			},
 		],
+		# Dispatch. The ordered and delivered quantities of the order are never changed.
+		"Sales Order Item": [
+			{
+				"fieldname": "pow_closed_qty",
+				"label": "Closed by Dispatch",
+				"fieldtype": "Float",
+				"insert_after": "delivered_qty",
+				"read_only": 1,
+				"no_copy": 1,
+				"print_hide": 1,
+				"allow_on_submit": 1,
+				"depends_on": "pow_closed_qty",
+				"description": "Will not be delivered any more: the item was changed, or the rest was closed when loading.",
+				"module": "Warehousesuite",
+			},
+		],
+		"Delivery Note Item": [
+			{
+				"fieldname": "pow_dispatch_mark",
+				"label": "Dispatch",
+				"fieldtype": "Data",
+				"insert_after": "item_name",
+				"read_only": 1,
+				"print_hide": 1,
+				"depends_on": "pow_dispatch_mark",
+				"module": "Warehousesuite",
+			},
+			{
+				"fieldname": "pow_dispatch_line",
+				"label": "Dispatch Line",
+				"fieldtype": "Data",
+				"insert_after": "pow_dispatch_mark",
+				"read_only": 1,
+				"hidden": 1,
+				"print_hide": 1,
+				"module": "Warehousesuite",
+			},
+		],
 	}
 	create_custom_fields(custom_fields, ignore_validate=True, update=True)
 

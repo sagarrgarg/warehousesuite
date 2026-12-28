@@ -6,6 +6,7 @@ const PR_BASE = 'warehousesuite.api.pow_purchase_request'
 const CONCERN_BASE = 'warehousesuite.warehousesuite.doctype.pow_stock_concern.pow_stock_concern'
 const BATCH_BASE = 'warehousesuite.api.pow_batch_serial'
 const CONT_BASE = 'warehousesuite.api.pow_continuous_mfg'
+const DISPATCH_BASE = 'warehousesuite.api.pow_dispatch'
 
 export const API = {
 	getProfiles: `${BASE}.get_applicable_pow_profiles`,
@@ -68,6 +69,12 @@ export const API = {
 
 	// Sales Order Dispatch Tracker
 	getSODispatchDashboardData: 'warehousesuite.api.so_dispatch_tracker.get_so_dispatch_dashboard_data',
+
+	// Dispatch
+	getDispatchOrders: `${DISPATCH_BASE}.get_dispatch_orders`,
+	getDispatchOrder: `${DISPATCH_BASE}.get_dispatch_order`,
+	getDispatchItems: `${DISPATCH_BASE}.get_dispatch_items`,
+	createDispatch: `${DISPATCH_BASE}.create_dispatch`,
 
 	// Sales Order pending delivery (POW profile gated)
 	getSOAnalytics: `${SO_REP_BASE}.get_so_analytics`,
@@ -192,7 +199,10 @@ function extractMessageFromFrappeException(exception: string): string {
  * Prefer server `_server_messages`, then non-generic `message`, then `exception` traceback.
  */
 export function formatPowFetchError(err: unknown, fallback = 'Request failed'): string {
-	return stripHtml(_formatPowFetchErrorRaw(err, fallback))
+	const text = stripHtml(_formatPowFetchErrorRaw(err, fallback))
+	// Without a reply the SDK fails on its own missing response object.
+	if (!navigator.onLine || /reading '(data|status|statusText)'|Network Error|Failed to fetch/.test(text)) return 'No connection to the server.'
+	return text
 }
 
 function _formatPowFetchErrorRaw(err: unknown, fallback: string): string {

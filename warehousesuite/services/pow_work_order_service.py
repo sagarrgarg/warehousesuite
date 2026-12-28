@@ -13,6 +13,10 @@ from frappe import _
 from frappe.utils import cint, flt, nowtime, today
 from pypika import Order
 
+from warehousesuite.compat import get_bom_scrap_items, is_scrap_item_row
+from warehousesuite.services.pow_batch_serial_service import apply_batch_serial_selection
+from warehousesuite.utils.pow_uom import get_conversion_factor
+
 ALT_ORIGINAL_MARKER_PREFIX = "[POW_ALT_ORIGINAL:"
 ALT_ORIGINAL_MARKER_SUFFIX = "]"
 
@@ -293,7 +297,7 @@ def get_bom_for_item(item_code, allowed_warehouses=None, bom_no=None):
 			"stock_qty": s.stock_qty,
 			"stock_uom": s.stock_uom,
 		}
-		for s in (bom.scrap_items or [])
+		for s in (get_bom_scrap_items(bom) or [])
 	]
 
 	return {
@@ -710,19 +714,7 @@ def transfer_materials_for_manufacture(wo_name, items, batch_serial_data=None):
 	if not se.items:
 		frappe.throw(_("No valid items to transfer"))
 
-	# Set batch_no + use_serial_batch_fields on SE items
-	if batch_serial_data:
-		for se_item in se.items:
-			entries = batch_serial_data.get(se_item.item_code)
-			if not entries or len(entries) == 0:
-				continue
-			first_entry = entries[0]
-			if first_entry.get("batch_no"):
-				se_item.batch_no = first_entry["batch_no"]
-				se_item.use_serial_batch_fields = 1
-			if first_entry.get("serial_no"):
-				se_item.serial_no = first_entry["serial_no"]
-				se_item.use_serial_batch_fields = 1
+	apply_batch_serial_selection(se, batch_serial_data)
 
 	frappe.db.begin()
 	try:
@@ -785,11 +777,11 @@ def get_manufacture_preview(wo_name, qty):
 			"s_warehouse": item.s_warehouse or "",
 			"t_warehouse": item.t_warehouse or "",
 			"is_finished_item": cint(item.is_finished_item),
-			"is_scrap_item": cint(item.is_scrap_item),
+			"is_scrap_item": cint(is_scrap_item_row(item)),
 		}
 		if cint(item.is_finished_item):
 			fg_item = entry
-		elif cint(item.is_scrap_item):
+		elif cint(is_scrap_item_row(item)):
 			scrap_items.append(entry)
 		else:
 			raw_materials.append(entry)
@@ -862,7 +854,7 @@ def manufacture_work_order(
 			item_overrides = frappe.parse_json(item_overrides)
 		override_map = {o.get("item_code"): flt(o.get("qty")) for o in item_overrides if o.get("item_code")}
 		for item in se.items:
-			if cint(item.is_finished_item) or cint(item.is_scrap_item):
+			if cint(item.is_finished_item) or cint(is_scrap_item_row(item)):
 				continue
 			if item.item_code in override_map:
 				new_qty = override_map[item.item_code]
@@ -884,16 +876,10 @@ def manufacture_work_order(
 				if cint(fg_info.get("has_batch_no")):
 					item.batch_no = pow_fg_batch_no
 					item.use_serial_batch_fields = 1
-		elif not cint(item.is_scrap_item) and batch_serial_data:
-			entries = batch_serial_data.get(item.item_code)
-			if entries and len(entries) > 0:
-				first_entry = entries[0]
-				if first_entry.get("batch_no"):
-					item.batch_no = first_entry["batch_no"]
-					item.use_serial_batch_fields = 1
-				if first_entry.get("serial_no"):
-					item.serial_no = first_entry["serial_no"]
-					item.use_serial_batch_fields = 1
+
+	apply_batch_serial_selection(
+		se, batch_serial_data, skip=lambda r: cint(r.is_finished_item) or cint(is_scrap_item_row(r))
+	)
 
 	frappe.db.begin()
 	try:
@@ -1022,16 +1008,7 @@ def raise_material_request_for_wo(wo_name, items, request_type, target_warehouse
 
 		uom = item_data.get("uom") or item_info.get("stock_uom")
 
-		cf = 1.0
-		if uom != item_info.get("stock_uom"):
-			cf = (
-				flt(
-					frappe.get_value(
-						"UOM Conversion Detail", {"parent": item_code, "uom": uom}, "conversion_factor"
-					)
-				)
-				or 1.0
-			)
+		cf = get_conversion_factor(item_code, uom)
 
 		row = {
 			"item_code": item_code,
@@ -1306,7 +1283,7 @@ def _apply_substitutions_to_stock_entry(wo, stock_entry, item_substitutions=None
 		return
 
 	for row in stock_entry.items:
-		if cint(row.is_finished_item) or cint(row.is_scrap_item):
+		if cint(row.is_finished_item) or cint(is_scrap_item_row(row)):
 			continue
 		original_item_code = row.item_code
 		substitute_item_code = substitution_map.get(original_item_code)
@@ -1406,7 +1383,7 @@ def direct_manufacture(
 
 	if subs:
 		for item_row in se.items:
-			if item_row.is_finished_item or item_row.is_scrap_item:
+			if item_row.is_finished_item or is_scrap_item_row(item_row):
 				continue
 			original = item_row.item_code
 			substitute = subs.get(original)
@@ -1431,7 +1408,7 @@ def direct_manufacture(
 
 	if overrides:
 		for item_row in se.items:
-			if item_row.is_finished_item or item_row.is_scrap_item:
+			if item_row.is_finished_item or is_scrap_item_row(item_row):
 				continue
 			key = item_row.item_code
 			if key in overrides:
@@ -1459,21 +1436,9 @@ def direct_manufacture(
 		fg_row.batch_no = pow_fg_batch_no
 		fg_row.use_serial_batch_fields = 1
 
-	if batch_data:
-		for item_row in se.items:
-			if item_row.is_finished_item or item_row.is_scrap_item:
-				continue
-			key = item_row.item_code
-			if batch_data.get(key):
-				entry = batch_data[key]
-				if isinstance(entry, list):
-					entry = entry[0] if entry else {}
-				if entry.get("batch_no"):
-					item_row.batch_no = entry["batch_no"]
-					item_row.use_serial_batch_fields = 1
-				if entry.get("serial_no"):
-					item_row.serial_no = entry["serial_no"]
-					item_row.use_serial_batch_fields = 1
+	apply_batch_serial_selection(
+		se, batch_data, skip=lambda r: cint(r.is_finished_item) or cint(is_scrap_item_row(r))
+	)
 
 	se.insert()
 	se.submit()

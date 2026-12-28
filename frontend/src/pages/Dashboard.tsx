@@ -28,6 +28,7 @@ import ConsumeMaterialDialog from '@/components/manufacturing/ConsumeMaterialDia
 import FinishManufactureDialog from '@/components/manufacturing/FinishManufactureDialog'
 import PurchaseRequestsModal from '@/components/purchase-request/PurchaseRequestsModal'
 import SalesOrderPendingReportModal from '@/components/reports/SalesOrderPendingReportModal'
+import DispatchModal from '@/components/dispatch/DispatchModal'
 import BarcodeGenModal from '@/components/barcode-generation/BarcodeGenModal'
 import { Warehouse, ArrowLeftRight, Hammer, ArrowDownToLine, Sun, Moon, Filter, X, BarChart3, Truck } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
@@ -47,7 +48,7 @@ function useLiveClock() {
   return now
 }
 
-type ModalType = 'transfer-send' | 'stock-count' | 'item-inquiry' | 'purchase-requests' | 'so-pending-report' | 'stock-concerns' | 'barcode-gen' | null
+type ModalType = 'transfer-send' | 'stock-count' | 'item-inquiry' | 'purchase-requests' | 'so-pending-report' | 'stock-concerns' | 'barcode-gen' | 'dispatch' | null
 type MobileTab = 'work-orders' | 'requests' | 'incoming'
 
 export default function Dashboard() {
@@ -178,13 +179,14 @@ export default function Dashboard() {
   const [mobileTab, setMobileTab] = useState<MobileTab>('work-orders')
 
   // Direct-mode toggle: when WMSuite Settings.auto_set_transit = 0, transfers
-  // go A → B in one shot, so there is nothing to "receive". Hide the Incoming
-  // tab, header chip, and desktop column entirely.
+  // go A → B in one shot. The Incoming tab, header chip and desktop column are
+  // hidden then, unless something is still in transit.
   const { data: wmSettingsData } = useFrappeGetCall<{ message: { auto_set_transit?: 0 | 1 } }>(
     API.getWmsuiteSettings,
     undefined,
   )
-  const useTransit = (wmSettingsData?.message?.auto_set_transit ?? 1) === 1
+  // With the switch off, stock that is already on the way must still be receivable.
+  const useTransit = (wmSettingsData?.message?.auto_set_transit ?? 1) === 1 || pendingReceives.length > 0
 
   // Material Request panel visibility (cascade resolved server-side in
   // get_pow_profile_operations: global WMSuite kill switch AND per-profile
@@ -321,7 +323,7 @@ export default function Dashboard() {
 
   const handleAction = (action: string) => {
     switch (action) {
-      case 'transfer-send': case 'stock-count': case 'item-inquiry': case 'purchase-requests': case 'so-pending-report': case 'stock-concerns': case 'barcode-gen':
+      case 'transfer-send': case 'stock-count': case 'item-inquiry': case 'purchase-requests': case 'so-pending-report': case 'stock-concerns': case 'barcode-gen': case 'dispatch':
         setActiveModal(action as ModalType)
         break
       case 'direct-manufacture':
@@ -666,6 +668,9 @@ export default function Dashboard() {
       )}
       {activeModal === 'transfer-send' && warehouses && selectedProfile && (
         <TransferSendModal open onClose={closeModal} warehouses={warehouses} defaultWarehouse={null} powProfileName={selectedProfileName} />
+      )}
+      {activeModal === 'dispatch' && selectedProfileName && (
+        <DispatchModal onClose={closeModal} powProfileName={selectedProfileName} />
       )}
       {activeModal === 'stock-count' && warehouses && selectedProfile && (
         <StockCountModal open onClose={closeModal} warehouses={warehouses} powProfileName={selectedProfileName} />

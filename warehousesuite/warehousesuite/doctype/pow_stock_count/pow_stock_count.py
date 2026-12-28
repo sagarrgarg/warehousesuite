@@ -17,6 +17,28 @@ def item_row_has_difference(counted_qty, current_stock):
 	return abs(flt(counted_qty) - flt(current_stock or 0)) > QTY_DIFF_TOLERANCE
 
 
+def _get_opening_rate(item, warehouse, count_dt):
+	"""Rate for a counted line, only where nothing was in stock.
+
+	A count corrects the quantity and leaves the value per unit alone: Stock Reconciliation
+	keeps the current rate when none is given. Without stock there is none, so the last
+	purchase rate is offered.
+	"""
+	from erpnext.stock.utils import get_stock_balance
+
+	_qty, rate = get_stock_balance(
+		item.item_code,
+		warehouse,
+		getdate(count_dt),
+		count_dt.strftime("%H:%M:%S.%f"),
+		with_valuation_rate=True,
+	)
+	if flt(rate) > 0:
+		return {}
+	rate = flt(frappe.db.get_value("Item", item.item_code, "last_purchase_rate"))
+	return {"valuation_rate": rate} if rate else {}
+
+
 class POWStockCount(Document):
 	def validate(self):
 		self.calculate_differences()
@@ -108,7 +130,11 @@ class POWStockCount(Document):
 		if not frappe.has_permission("POW Stock Count", "write"):
 			frappe.throw(_("You don't have permission to convert stock counts"))
 
-		if self.status != "Submitted":
+		from warehousesuite.utils.pow_requests import lock_document
+
+		lock_document(self.doctype, self.name)
+		self.reload()
+		if self.docstatus != 1 or self.status != "Submitted":
 			frappe.throw(_("Only submitted stock counts can be converted"))
 
 		try:
@@ -120,7 +146,7 @@ class POWStockCount(Document):
 			stock_reconciliation.purpose = "Stock Reconciliation"
 			stock_reconciliation.set_posting_time = 1
 			stock_reconciliation.posting_date = getdate(count_dt)
-			stock_reconciliation.posting_time = count_dt.strftime("%H:%M:%S")
+			stock_reconciliation.posting_time = count_dt.strftime("%H:%M:%S.%f")
 
 			# Add items with differences
 			for item in self.items:
@@ -129,8 +155,7 @@ class POWStockCount(Document):
 						"item_code": item.item_code,
 						"warehouse": self.warehouse,
 						"qty": item.counted_qty,
-						"valuation_rate": frappe.db.get_value("Item", item.item_code, "last_purchase_rate")
-						or 0,
+						**_get_opening_rate(item, self.warehouse, count_dt),
 					}
 					if item.batch_no:
 						row_data["batch_no"] = item.batch_no

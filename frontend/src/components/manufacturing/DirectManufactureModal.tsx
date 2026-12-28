@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo } from 'react'
 import { useFrappeGetCall, useFrappePostCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import { ArrowLeft, Loader2, Check, Zap, AlertTriangle, Package, RefreshCw, Hash } from 'lucide-react'
+import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { API, unwrap, formatPowFetchError } from '@/lib/api'
 import { useCompany } from '@/hooks/useBoot'
 import ItemSearchInput from '@/components/shared/ItemSearchInput'
@@ -44,7 +45,7 @@ export default function DirectManufactureModal({ open, onClose, warehouses, powP
   const [productionItem, setProductionItem] = useState('')
   const [productionItemName, setProductionItemName] = useState('')
   const [qtyInput, setQtyInput] = useState('1')
-  const [warehouse, setWarehouse] = useState(warehouses.target_warehouses[0]?.warehouse ?? '')
+  const [warehouse, setWarehouse] = useState(warehouses.source_warehouses[0]?.warehouse ?? '')
   const [submitting, setSubmitting] = useState(false)
   const [success, setSuccess] = useState<string | null>(null)
   const [itemSubstitutions, setItemSubstitutions] = useState<Record<string, string>>({})
@@ -85,19 +86,16 @@ export default function DirectManufactureModal({ open, onClose, warehouses, powP
 
   const { call: fetchBom } = useFrappePostCall(API.getBomDetails)
   const { call: fetchBomList } = useFrappePostCall(API.getBomsForItem)
-  const { call: submitManufacture } = useFrappePostCall(API.directManufacture)
+  const { call: submitManufacture } = useSaveOnce(API.directManufacture)
 
   const allWhs = useMemo(() => {
     const all: string[] = []
     const seen = new Set<string>()
-    for (const row of warehouses.target_warehouses) {
-      if (!seen.has(row.warehouse)) { seen.add(row.warehouse); all.push(row.warehouse) }
-    }
     for (const row of warehouses.source_warehouses) {
       if (!seen.has(row.warehouse)) { seen.add(row.warehouse); all.push(row.warehouse) }
     }
     return all
-  }, [warehouses])
+  }, [warehouses.source_warehouses])
 
   useEffect(() => {
     if (!open) return

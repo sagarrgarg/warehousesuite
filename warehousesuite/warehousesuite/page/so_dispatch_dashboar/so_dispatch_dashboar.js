@@ -40,6 +40,10 @@ class SODispatchDashboard {
 		this.filter_customer = "";
 		this.filter_date_range = "30";
 
+		// Page load, on_page_show and filter defaults each call refresh(); collapse
+		// a burst into one server call (arguments of the last call are kept).
+		this.refresh = frappe.utils.debounce(this.refresh.bind(this), 300);
+
 		this.init();
 	}
 
@@ -389,7 +393,7 @@ class SODispatchDashboard {
 		else if (this.filter_date_range === "90") from_date = frappe.datetime.add_days(frappe.datetime.now_date(), -90);
 
 		frappe.call({
-			method: "report_center.report_center.page.so_dispatch_dashboar.so_dispatch_dashboar.get_so_dispatch_dashboard_data",
+			method: "warehousesuite.warehousesuite.page.so_dispatch_dashboar.so_dispatch_dashboar.get_so_dispatch_dashboard_data",
 			args: {
 				company: this.filter_company,
 				customer: this.filter_customer,

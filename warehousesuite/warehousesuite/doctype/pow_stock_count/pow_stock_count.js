@@ -8,7 +8,7 @@ frappe.ui.form.on('POW Stock Count', {
         }
         
         // Add button to load items from warehouse
-        if (frm.doc.warehouse && !frm.doc.items || frm.doc.items.length === 0) {
+        if (frm.doc.warehouse && (!frm.doc.items || frm.doc.items.length === 0)) {
             frm.add_custom_button(__('Load Items from Warehouse'), function() {
                 load_items_from_warehouse(frm);
             }, __('Actions'));
@@ -67,7 +67,7 @@ function load_items_from_warehouse(frm) {
                 });
                 
                 frm.refresh_field('items');
-                frappe.msgprint(__('Loaded {0} items. Rows with no variance are removed when you save.').format(r.message.length));
+                frappe.msgprint(__('Loaded {0} items. Rows with no variance are removed when you save.', [r.message.length]));
             }
         }
     });

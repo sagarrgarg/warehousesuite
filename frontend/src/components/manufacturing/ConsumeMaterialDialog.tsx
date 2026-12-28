@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { useFrappePostCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import { ArrowLeft, Loader2, Check, Trash2, Plus, AlertTriangle, Soup } from 'lucide-react'
+import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { API, unwrap, formatPowFetchError } from '@/lib/api'
 import type { WODetail, WORequiredItem } from '@/types'
 
@@ -37,7 +37,7 @@ export default function ConsumeMaterialDialog({ open, wo, onClose, onDone, powPr
   const [success, setSuccess] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
-  const { call: doConsume } = useFrappePostCall(API.continuousConsumeForWO)
+  const { call: doConsume } = useSaveOnce(API.continuousConsumeForWO)
 
   // Seed rows from WO required_items the first time the dialog opens
   useEffect(() => {

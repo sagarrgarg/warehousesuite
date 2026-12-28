@@ -1,0 +1,129 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-29 05:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "kind",
+  "item_code",
+  "item_name",
+  "uom",
+  "pending_qty",
+  "loaded_qty",
+  "column_break_1",
+  "loaded_item",
+  "loaded_item_name",
+  "other_uom",
+  "other_qty",
+  "closed_qty",
+  "so_detail"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "As ordered\nLess\nMore\nChanged\nNot loaded\nExtra",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Ordered Item",
+   "options": "Item",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Ordered Item Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "Unit",
+   "options": "UOM",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "pending_qty",
+   "fieldtype": "Float",
+   "label": "Pending Quantity",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "loaded_qty",
+   "fieldtype": "Float",
+   "label": "Loaded Quantity",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "loaded_item",
+   "fieldtype": "Link",
+   "label": "Other Item Loaded",
+   "options": "Item",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "loaded_item_name",
+   "fieldtype": "Data",
+   "label": "Other Item Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "other_uom",
+   "fieldtype": "Link",
+   "label": "Other Item Unit",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "other_qty",
+   "fieldtype": "Float",
+   "label": "Other Item Quantity",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_qty",
+   "fieldtype": "Float",
+   "label": "Closed on the Order",
+   "description": "Part of the ordered quantity that does not stay pending. Planned until the Delivery Note is submitted.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "so_detail",
+   "fieldtype": "Data",
+   "label": "Sales Order Item",
+   "search_index": 1,
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-29 05:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Warehousesuite",
+ "name": "POW Dispatch Line",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1
+}

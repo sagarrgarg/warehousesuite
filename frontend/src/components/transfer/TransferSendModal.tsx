@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
-import { useFrappeGetCall, useFrappePostCall } from 'frappe-react-sdk'
+import { useFrappeGetCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import { ArrowLeft, Plus, Trash2, Truck, ChevronDown, ChevronUp, FileText, Calendar } from 'lucide-react'
+import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { API, unwrap, isError, formatPowFetchError } from '@/lib/api'
 import { safeUuid } from '@/lib/utils'
 import { useCompany } from '@/hooks/useBoot'
@@ -64,7 +65,9 @@ export default function TransferSendModal({ open, onClose, warehouses, defaultWa
 		API.getWmsuiteSettings,
 		undefined,
 	)
-	const useTransit = (wmSettingsData?.message?.auto_set_transit ?? 1) === 1
+	const transitCompulsory = (wmSettingsData?.message?.auto_set_transit ?? 1) === 1
+	const [chooseTransit, setChooseTransit] = useState(false)
+	const useTransit = transitCompulsory || chooseTransit
 	const targetWarehouseName = warehouses.target_warehouses.find(w => w.warehouse === targetWarehouse)?.warehouse_name || targetWarehouse
 
 	const { data: itemsData, mutate: refreshItems, isLoading: itemsLoading, error: itemsFetchError } = useFrappeGetCall<{ message: DropdownItem[] }>(
@@ -92,7 +95,7 @@ export default function TransferSendModal({ open, onClose, warehouses, defaultWa
 		? formatPowFetchError(pendingFetchError, 'Could not load pending transfers')
 		: null
 
-	const { call: createTransfer } = useFrappePostCall(API.createTransfer)
+	const { call: createTransfer } = useSaveOnce(API.createTransfer)
 
 	useEffect(() => {
 		if (sourceWarehouse) { refreshItems(); setLines([newLine()]); setBatchSerialSelections({}) }
@@ -159,7 +162,7 @@ export default function TransferSendModal({ open, onClose, warehouses, defaultWa
 			const hasBsData = Object.keys(bsData).length > 0
 			// in_transit_warehouse is sent always; backend ignores it when
 			// WMSuite Settings.auto_set_transit = 0 (single source of truth).
-			const res = await createTransfer({ source_warehouse: sourceWarehouse, target_warehouse: targetWarehouse, in_transit_warehouse: inTransitWarehouse || '', items: JSON.stringify(transferItems), company, remarks, pow_profile: powProfileName ?? undefined, ...(hasBsData ? { batch_serial_data: JSON.stringify(bsData) } : {}) })
+			const res = await createTransfer({ source_warehouse: sourceWarehouse, target_warehouse: targetWarehouse, in_transit_warehouse: inTransitWarehouse || '', items: JSON.stringify(transferItems), company, remarks, pow_profile: powProfileName ?? undefined, via_transit: useTransit ? 1 : 0, ...(hasBsData ? { batch_serial_data: JSON.stringify(bsData) } : {}) })
 			const result = unwrap(res)
 			if (isError(result)) toast.error(result.message || 'Transfer failed')
 			else { toast.success(`Transfer created: ${result.stock_entry}`); onClose() }
@@ -274,6 +277,28 @@ export default function TransferSendModal({ open, onClose, warehouses, defaultWa
 							</select>
 						</div>
 					</div>
+
+					{!transitCompulsory && (
+						<div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="How the stock moves">
+							{([false, true] as const).map(viaTransit => (
+								<button
+									key={String(viaTransit)}
+									type="button"
+									role="radio"
+									aria-checked={chooseTransit === viaTransit}
+									onClick={() => setChooseTransit(viaTransit)}
+									className={`min-h-[44px] rounded border px-3 py-2 text-left touch-manipulation ${
+										chooseTransit === viaTransit
+											? 'border-orange-600 bg-orange-50 text-orange-800'
+											: 'border-slate-200 bg-white text-slate-600'
+									}`}
+								>
+									<span className="block text-xs font-bold">{viaTransit ? 'Through transit' : 'Direct'}</span>
+									<span className="block text-[10px]">{viaTransit ? 'Target has to receive it' : 'In the target at once'}</span>
+								</button>
+							))}
+						</div>
+					)}
 
 					{sourceWarehouse && !itemsLoading && items.length === 0 && (
 						<p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded px-3 py-2">

@@ -14,10 +14,11 @@ from warehousesuite.services.pow_continuous_mfg_service import (
 	finish_continuous_manufacture,
 	get_consumption_summary,
 )
+from warehousesuite.utils.pow_requests import run_once
 
 
 @frappe.whitelist()
-def consume_for_wo(wo_name, items, pow_profile=None, batch_serial_data=None):
+def consume_for_wo(wo_name, items, pow_profile=None, batch_serial_data=None, request_id=None):
 	"""Submit a Material Consumption for Manufacture against a WO.
 
 	Args:
@@ -36,16 +37,17 @@ def consume_for_wo(wo_name, items, pow_profile=None, batch_serial_data=None):
 	if not parsed_items:
 		frappe.throw(_("items is required"))
 
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		wo_wip = frappe.db.get_value("Work Order", wo_name, "wip_warehouse")
-		if wo_wip:
-			assert_warehouses_in_scope([wo_wip], allowed, label="WIP warehouse")
+	_p, allowed = validate_pow_profile_access(
+		pow_profile, scope="source", operation="continuous_manufacturing"
+	)
+	wo_wip = frappe.db.get_value("Work Order", wo_name, "wip_warehouse")
+	if wo_wip:
+		assert_warehouses_in_scope([wo_wip], allowed, label="WIP warehouse")
 
 	parsed_bs = None
 	if batch_serial_data:
@@ -53,10 +55,13 @@ def consume_for_wo(wo_name, items, pow_profile=None, batch_serial_data=None):
 			frappe.parse_json(batch_serial_data) if isinstance(batch_serial_data, str) else batch_serial_data
 		)
 
-	return consume_materials_for_wo(
-		wo_name=wo_name,
-		items=parsed_items,
-		batch_serial_data=parsed_bs,
+	return run_once(
+		request_id,
+		lambda: consume_materials_for_wo(
+			wo_name=wo_name,
+			items=parsed_items,
+			batch_serial_data=parsed_bs,
+		),
 	)
 
 
@@ -74,22 +79,23 @@ def get_consumption_summary_for_wo(wo_name, pow_profile=None):
 	if not wo_name:
 		frappe.throw(_("wo_name is required"))
 
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		wo_wip = frappe.db.get_value("Work Order", wo_name, "wip_warehouse")
-		if wo_wip:
-			assert_warehouses_in_scope([wo_wip], allowed, label="WIP warehouse")
+	_p, allowed = validate_pow_profile_access(
+		pow_profile, scope="source", operation="continuous_manufacturing"
+	)
+	wo_wip = frappe.db.get_value("Work Order", wo_name, "wip_warehouse")
+	if wo_wip:
+		assert_warehouses_in_scope([wo_wip], allowed, label="WIP warehouse")
 
 	return get_consumption_summary(wo_name)
 
 
 @frappe.whitelist()
-def finish_wo_continuous(wo_name, fg_qty, pow_profile=None, pow_fg_batch_no=None):
+def finish_wo_continuous(wo_name, fg_qty, pow_profile=None, pow_fg_batch_no=None, request_id=None):
 	"""Close a WO with a FG-only Manufacture Stock Entry.
 
 	Args:
@@ -104,21 +110,25 @@ def finish_wo_continuous(wo_name, fg_qty, pow_profile=None, pow_fg_batch_no=None
 	if not wo_name or not fg_qty:
 		frappe.throw(_("wo_name and fg_qty are required"))
 
-	if pow_profile:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			validate_pow_profile_access,
-		)
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		validate_pow_profile_access,
+	)
 
-		_p, allowed = validate_pow_profile_access(pow_profile)
-		wo_fg = frappe.db.get_value("Work Order", wo_name, "fg_warehouse")
-		if wo_fg:
-			assert_warehouses_in_scope([wo_fg], allowed, label="FG warehouse")
+	_p, allowed = validate_pow_profile_access(
+		pow_profile, scope="source", operation="continuous_manufacturing"
+	)
+	wo_fg = frappe.db.get_value("Work Order", wo_name, "fg_warehouse")
+	if wo_fg:
+		assert_warehouses_in_scope([wo_fg], allowed, label="FG warehouse")
 
-	return finish_continuous_manufacture(
-		wo_name=wo_name,
-		fg_qty=flt(fg_qty),
-		pow_fg_batch_no=pow_fg_batch_no or None,
+	return run_once(
+		request_id,
+		lambda: finish_continuous_manufacture(
+			wo_name=wo_name,
+			fg_qty=flt(fg_qty),
+			pow_fg_batch_no=pow_fg_batch_no or None,
+		),
 	)
 
 
@@ -148,6 +158,7 @@ def get_wo_variance_summary(wo_name):
 	"""
 	if not wo_name:
 		frappe.throw(_("wo_name is required"))
+	frappe.has_permission("Work Order", "read", doc=wo_name, throw=True)
 
 	wo = frappe.db.get_value(
 		"Work Order",
