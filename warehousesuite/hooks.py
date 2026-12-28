@@ -67,6 +67,7 @@ doctype_js = {
 	"Item": "public/js/item.js",
 	"Stock Entry": "public/js/stock_entry.js",
 	"Work Order": "public/js/work_order.js",
+	"Delivery Note": "public/js/delivery_note.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
@@ -176,6 +177,18 @@ doc_events = {
 		"before_cancel": [
 			"warehousesuite.warehousesuite.overrides.concern_link.clear_concern_link_before_cancel"
 		],
+	},
+	"Delivery Note": {
+		"after_insert": "warehousesuite.warehousesuite.overrides.dispatch_events.delivery_note_after_insert",
+		"before_submit": "warehousesuite.warehousesuite.overrides.dispatch_events.delivery_note_before_submit",
+		"on_submit": "warehousesuite.warehousesuite.overrides.dispatch_events.delivery_note_on_submit",
+		"before_cancel": "warehousesuite.warehousesuite.overrides.dispatch_events.before_cancel",
+		"on_cancel": "warehousesuite.warehousesuite.overrides.dispatch_events.delivery_note_on_cancel",
+		"on_trash": "warehousesuite.warehousesuite.overrides.dispatch_events.delivery_note_on_trash",
+	},
+	"Sales Invoice": {
+		"on_submit": "warehousesuite.warehousesuite.overrides.dispatch_events.sales_invoice_on_submit",
+		"before_cancel": "warehousesuite.warehousesuite.overrides.dispatch_events.before_cancel",
 	},
 }
 

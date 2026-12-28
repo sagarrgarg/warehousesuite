@@ -207,6 +207,7 @@ def get_pow_profile_warehouses(pow_profile):
 @frappe.whitelist()
 def get_pow_profile_operations(pow_profile):
 	"""Get allowed operations from POW profile"""
+	from warehousesuite.services.pow_dispatch_service import is_ready as dispatch_is_ready
 	from warehousesuite.utils.pow_warehouse_scope import assert_user_on_pow_profile
 
 	profile = assert_user_on_pow_profile(pow_profile)
@@ -239,7 +240,7 @@ def get_pow_profile_operations(pow_profile):
 		"purchase_request": bool(getattr(profile, "purchase_request", 0)),
 		"purchase_receipt": bool(profile.purchase_receipt),
 		"repack": bool(profile.repack),
-		"delivery_note": bool(profile.delivery_note),
+		"delivery_note": bool(profile.delivery_note) and dispatch_is_ready(),
 		"stock_count": bool(profile.stock_count),
 		"sales_order_pending_report": bool(getattr(profile, "sales_order_pending_report", 0)),
 		"stock_concern": bool(getattr(profile, "stock_concern", 0)),

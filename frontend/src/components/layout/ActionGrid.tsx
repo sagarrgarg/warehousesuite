@@ -96,13 +96,13 @@ const ACTIONS: ActionDef[] = [
     reactView: false,
   },
   {
-    id: 'delivery-note',
-    label: 'DN',
+    id: 'dispatch',
+    label: 'Dispatch',
     icon: <Truck className="w-4 h-4" />,
     color: 'bg-blue-700 hover:bg-blue-800 dark:bg-blue-700 dark:hover:bg-blue-600',
     textClass: 'text-white',
     operationKey: 'delivery_note',
-    reactView: false,
+    reactView: true,
   },
   {
     id: 'repack',

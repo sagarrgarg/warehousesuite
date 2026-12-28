@@ -10,6 +10,8 @@
   "show_material_request_panel",
   "manufacturing_mode_section",
   "continuous_manufacturing_default",
+  "dispatch_section",
+  "dispatch_rest_default",
   "mobile_interface_section",
   "mobile_grid_layout",
   "stock_validation_section",
@@ -61,6 +63,19 @@
    "label": "Continuous Manufacturing (Global Default)",
    "default": 0,
    "description": "Default for new POW Profiles. Per-profile flag still wins. When ON, POW dashboard shows the continuous Consume + Finish flow instead of the batch Manufacture flow. Requires Manufacturing Settings → material_consumption + get_rm_cost_from_consumption_entry."
+  },
+  {
+   "fieldname": "dispatch_section",
+   "fieldtype": "Section Break",
+   "label": "Dispatch"
+  },
+  {
+   "fieldname": "dispatch_rest_default",
+   "fieldtype": "Select",
+   "label": "Rest of the Order After Loading",
+   "options": "Keep pending\nClose the rest",
+   "default": "Keep pending",
+   "description": "What the Dispatch screen offers first; the dispatch person can change it for each loading. Keep pending: shortages stay for the next truck. Close the rest: nothing stays pending. Takes effect when accounts submits the Delivery Note."
   },
   {
    "fieldname": "mobile_interface_section",
@@ -188,7 +203,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-29 03:00:00.000000",
+ "modified": "2026-12-29 05:00:00.000000",
  "modified_by": "Administrator",
  "module": "WarehouseSuite",
  "name": "WMSuite Settings",

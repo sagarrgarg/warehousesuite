@@ -1,6 +1,7 @@
 import frappe
 from frappe.utils import add_days, date_diff, getdate, nowdate
 
+from warehousesuite.utils.pow_so_pending import pending_expr
 from warehousesuite.utils.pow_warehouse_scope import assert_pow_or_desk_user
 
 THRESHOLD_UNDER_TIME = 3
@@ -46,6 +47,9 @@ def get_so_dispatch_dashboard_data(
 		order_by="transaction_date asc",
 		ignore_permissions=True,
 	)
+
+	open_orders = _orders_with_pending_lines([so.name for so in sales_orders])
+	sales_orders = [so for so in sales_orders if so.name in open_orders]
 
 	today = nowdate()
 
@@ -103,3 +107,14 @@ def get_so_dispatch_dashboard_data(
 		"orders": all_orders,
 		"can_read_so": can_read_so,
 	}
+
+
+def _orders_with_pending_lines(names):
+	"""Leave out orders whose rest was closed by dispatch and that only wait for their invoice."""
+	if not names:
+		return set()
+	sql = (
+		"select distinct soi.parent from `tabSales Order Item` soi "
+		"where soi.parenttype = 'Sales Order' and soi.parent in %(names)s and " + pending_expr("soi") + " > 0"
+	)
+	return {row[0] for row in frappe.db.sql(sql, {"names": tuple(names)})}
