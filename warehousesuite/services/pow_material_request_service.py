@@ -11,7 +11,7 @@ Eligibility rules:
 
 import frappe
 from frappe import _
-from frappe.utils import flt, nowtime, today
+from frappe.utils import cint, flt, nowtime, today
 
 # ---------------------------------------------------------------------------
 # Listing
@@ -247,8 +247,12 @@ def create_transfer_from_mr(
 	remarks=None,
 	allow_insufficient_stock=False,
 	batch_serial_data=None,
+	via_transit=None,
 ):
 	"""Create a Material Transfer Stock Entry linked back to MR lines.
+
+	Goes through the transit warehouse when the WMSuite Settings switch asks for it (or
+	``via_transit`` does), otherwise straight to the target.
 
 	Args:
 	    mr_name: Material Request name
@@ -281,12 +285,24 @@ def create_transfer_from_mr(
 	if mr_doc.material_request_type != "Material Transfer":
 		frappe.throw(_("Only Material Transfer type is supported"))
 
+	from warehousesuite.services.pow_batch_serial_service import (
+		assert_batch_qty_matches,
+		group_batch_serial_entries,
+	)
+	from warehousesuite.utils.pow_transit import is_transit_compulsory
+	from warehousesuite.utils.pow_uom import get_conversion_factor
+
+	use_transit = is_transit_compulsory() or bool(cint(via_transit))
+	if use_transit and not in_transit_warehouse:
+		frappe.throw(_("Transit warehouse is required for this transfer"))
+	to_warehouse = in_transit_warehouse if use_transit else target_warehouse
+
 	se = frappe.new_doc("Stock Entry")
 	se.stock_entry_type = "Material Transfer"
-	se.company = company
+	se.company = mr_doc.company
 	se.from_warehouse = source_warehouse
-	se.to_warehouse = in_transit_warehouse
-	se.add_to_transit = 1
+	se.to_warehouse = to_warehouse
+	se.add_to_transit = 1 if use_transit else 0
 	se.posting_date = today()
 	se.posting_time = nowtime()
 	se.custom_for_which_warehouse_to_transfer = target_warehouse
@@ -309,16 +325,7 @@ def create_transfer_from_mr(
 				continue
 
 			uom = item_data.get("uom") or mr_row.uom or mr_row.stock_uom
-			cf = (
-				flt(
-					frappe.get_value(
-						"UOM Conversion Detail",
-						{"parent": mr_row.item_code, "uom": uom},
-						"conversion_factor",
-					)
-				)
-				or 1.0
-			)
+			cf = get_conversion_factor(mr_row.item_code, uom, known={mr_row.uom: mr_row.conversion_factor})
 			send_stock_qty = flt(send_qty * cf)
 
 			actual_qty = flt(
@@ -360,13 +367,8 @@ def create_transfer_from_mr(
 
 		item_doc = frappe.get_doc("Item", mr_row.item_code)
 		uom = item_data.get("uom") or mr_row.uom or item_doc.stock_uom
-		conversion_factor = (
-			frappe.get_value(
-				"UOM Conversion Detail",
-				{"parent": mr_row.item_code, "uom": uom},
-				"conversion_factor",
-			)
-			or 1.0
+		conversion_factor = get_conversion_factor(
+			mr_row.item_code, uom, known={mr_row.uom: mr_row.conversion_factor}
 		)
 
 		valuation_rate = (
@@ -391,7 +393,7 @@ def create_transfer_from_mr(
 			"stock_uom": item_doc.stock_uom,
 			"conversion_factor": conversion_factor,
 			"s_warehouse": source_warehouse,
-			"t_warehouse": in_transit_warehouse,
+			"t_warehouse": to_warehouse,
 			"basic_rate": flt(valuation_rate),
 			"valuation_rate": valuation_rate,
 			"allow_zero_valuation_rate": 1 if valuation_rate == 0 else 0,
@@ -400,28 +402,19 @@ def create_transfer_from_mr(
 		}
 
 		# Split into per-batch rows if batch/serial data provided
-		bs_entries = batch_serial_data.get(mr_item_name)
-		if bs_entries and len(bs_entries) > 0:
-			for bs_entry in bs_entries:
-				entry_qty = flt(bs_entry.get("qty", 0))
-				if entry_qty <= 0:
-					continue
-				row = dict(base_item_data)
-				row["qty"] = entry_qty
-				row["transfer_qty"] = flt(entry_qty * conversion_factor)
-				row["basic_amount"] = flt(valuation_rate * entry_qty)
-				if bs_entry.get("batch_no"):
-					row["batch_no"] = bs_entry["batch_no"]
-					row["use_serial_batch_fields"] = 1
-				if bs_entry.get("serial_no"):
-					row["serial_no"] = bs_entry["serial_no"]
-					row["use_serial_batch_fields"] = 1
-				se.append("items", row)
-		else:
-			base_item_data["qty"] = send_qty
-			base_item_data["transfer_qty"] = flt(send_qty * conversion_factor)
-			base_item_data["basic_amount"] = flt(valuation_rate * send_qty)
-			se.append("items", base_item_data)
+		picks = group_batch_serial_entries(batch_serial_data.get(mr_item_name))
+		if picks:
+			assert_batch_qty_matches(mr_row.item_code, picks, send_qty)
+		for pick in picks or [{"qty": send_qty}]:
+			row = dict(base_item_data)
+			row["qty"] = pick["qty"]
+			row["transfer_qty"] = flt(pick["qty"] * conversion_factor)
+			row["basic_amount"] = flt(valuation_rate * row["transfer_qty"])
+			if pick.get("batch_no") or pick.get("serial_no"):
+				row["batch_no"] = pick.get("batch_no")
+				row["serial_no"] = pick.get("serial_no")
+				row["use_serial_batch_fields"] = 1
+			se.append("items", row)
 
 	if not se.items:
 		frappe.throw(_("No valid items to transfer"))

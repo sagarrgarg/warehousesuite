@@ -5,9 +5,6 @@ This module automatically sets 'Add to Transit' for Material Transfer
 Stock Entries based on WMSuite Settings configuration.
 """
 
-import frappe
-from frappe import _
-
 
 def auto_set_transit_for_material_transfer(doc, method):
 	"""
@@ -18,9 +15,9 @@ def auto_set_transit_for_material_transfer(doc, method):
 	    doc: The Stock Entry document
 	    method: The document method being called
 	"""
-	# Get WMSuite Settings
-	settings = _get_wmsuite_settings()
-	if not settings.get("auto_set_transit"):
+	from warehousesuite.utils.pow_transit import is_transit_compulsory
+
+	if not is_transit_compulsory():
 		return
 
 	# Skip revert transfers from stock concerns
@@ -44,14 +41,3 @@ def auto_set_transit_for_material_transfer(doc, method):
 			# Also handle the case where the field might be named differently
 			elif hasattr(item, "add_to_transit_warehouse"):
 				item.add_to_transit_warehouse = 1
-
-
-def _get_wmsuite_settings():
-	"""Get WMSuite Settings safely"""
-	try:
-		settings_doc = frappe.get_single("WMSuite Settings")
-		return {"auto_set_transit": getattr(settings_doc, "auto_set_transit", 1)}
-	except Exception as e:
-		# Log the error but don't break the functionality
-		frappe.log_error(f"Error getting WMSuite Settings: {e!s}", "WMSuite Auto Transit")
-		return {"auto_set_transit": 1}

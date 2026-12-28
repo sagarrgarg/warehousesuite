@@ -4,6 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import cint
 
 VALID_SOP_MODES = ("Off", "Warn only", "Block")
 
@@ -60,6 +61,14 @@ class WMSuiteSettings(Document):
 				frappe.PermissionError,
 			)
 
+		from warehousesuite.utils.pow_transit import is_transit_compulsory
+
+		if bool(cint(self.auto_set_transit)) != is_transit_compulsory():
+			frappe.throw(
+				_("Only System Manager can change whether transfers must go through transit."),
+				frappe.PermissionError,
+			)
+
 	def validate_roles(self):
 		"""Validate role settings"""
 		for fieldname in ("override_roles", "sop_override_roles"):
@@ -80,8 +89,10 @@ class WMSuiteSettings(Document):
 	@frappe.whitelist()
 	def get_settings(self):
 		"""Get WMSuite settings as dictionary"""
+		from warehousesuite.utils.pow_transit import is_transit_compulsory
+
 		return {
-			"auto_set_transit": getattr(self, "auto_set_transit", 1),
+			"auto_set_transit": 1 if is_transit_compulsory() else 0,
 			"enable_warehouse_filtering": getattr(self, "enable_warehouse_filtering", 1),
 			"disallow_value_difference": getattr(self, "disallow_value_difference", 1),
 			"max_value_difference": getattr(self, "max_value_difference", 0),

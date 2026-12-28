@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react'
-import { useFrappeGetCall, useFrappePostCall } from 'frappe-react-sdk'
+import { useFrappeGetCall } from 'frappe-react-sdk'
+import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { API, unwrap, formatPowFetchError } from '@/lib/api'
 import type { FulfillmentLineOption, MaterialRequestFulfillmentPayload } from '@/types'
 
@@ -29,7 +30,7 @@ export function useFulfillmentOptions(mrName: string | null, profileWarehouses: 
 }
 
 export function useCreateTransferFromMR(onSuccess?: () => void) {
-  const { call } = useFrappePostCall(API.createTransferFromMR)
+  const { call } = useSaveOnce(API.createTransferFromMR)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
 

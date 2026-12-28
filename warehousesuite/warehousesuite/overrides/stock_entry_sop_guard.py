@@ -10,13 +10,15 @@ Enforces on ``Stock Entry`` ``validate`` and ``before_submit``:
 - R3 (Ownership): Stock in a warehouse owned by an enabled POW Profile may
   only be consumed or transferred by a maker whose POW Profile owns it.
 - R4 (Force In-Transit): Every inter-warehouse ``Material Transfer`` involving
-  POW-controlled warehouses or a POW user must go through In-Transit.
+  POW-controlled warehouses or a POW user must go through In-Transit. Only while the
+  transit switch in WMSuite Settings is on.
 """
 
 import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from warehousesuite.utils.pow_transit import get_received_stock_qty, is_transit_compulsory
 from warehousesuite.utils.pow_warehouse_scope import get_pow_ownership_context
 
 
@@ -252,6 +254,7 @@ def _collect_sop_violations(doc, maker, ctx):
 				)
 			}
 
+	transit_compulsory = is_transit_compulsory()
 	violations = []
 	ste_detail_totals = {}
 
@@ -306,8 +309,16 @@ def _collect_sop_violations(doc, maker, ctx):
 					_("Row {0}: WIP Warehouse '{1}' belongs to POW Profile ({2}).").format(idx, t_wh, owners)
 				)
 
-		# R4: Force In-Transit on all Material Transfers involving POW-controlled WHs or POW users
-		if purpose == "Material Transfer" and not out_se_name and s_wh and t_wh and t_wh not in transit:
+		# R4: Force In-Transit on all Material Transfers involving POW-controlled WHs or POW users,
+		# unless the transit switch in WMSuite Settings allows direct transfers
+		if (
+			transit_compulsory
+			and purpose == "Material Transfer"
+			and not out_se_name
+			and s_wh
+			and t_wh
+			and t_wh not in transit
+		):
 			if s_wh in warehouse_owners or t_wh in warehouse_owners or has_profile:
 				violations.append(
 					_(
@@ -391,7 +402,7 @@ def _check_transit_out(
 
 	row_stock_qty = flt(row.transfer_qty) or (flt(row.qty) * flt(row.conversion_factor or 1))
 	ste_detail_totals[ste_detail] = ste_detail_totals.get(ste_detail, 0.0) + row_stock_qty
-	pending = flt(out_row.transfer_qty) - flt(out_row.transferred_qty)
+	pending = flt(out_row.transfer_qty) - get_received_stock_qty([ste_detail]).get(ste_detail, 0.0)
 	if ste_detail_totals[ste_detail] > pending + 1e-6:
 		violations.append(
 			_("Row {0}: Receive qty ({1}) exceeds pending transit qty ({2}) on shipment '{3}'.").format(

@@ -39,9 +39,9 @@
   {
    "fieldname": "auto_set_transit",
    "fieldtype": "Check",
-   "label": "Auto Set Transit for Material Transfer",
+   "label": "Stock Transfers Must Go Through Transit",
    "default": 1,
-   "description": "Automatically set transit warehouse for material transfers"
+   "description": "On: every transfer goes to the transit warehouse and has to be received. Off: stock may move directly to the target. Stock already in transit can still be received after switching off. Only a System Manager can change this."
   },
   {
    "fieldname": "show_material_request_panel",
@@ -188,7 +188,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-04-15 00:00:00.000000",
+ "modified": "2026-12-29 03:00:00.000000",
  "modified_by": "Administrator",
  "module": "WarehouseSuite",
  "name": "WMSuite Settings",

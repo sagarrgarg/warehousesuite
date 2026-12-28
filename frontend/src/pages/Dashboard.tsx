@@ -178,13 +178,14 @@ export default function Dashboard() {
   const [mobileTab, setMobileTab] = useState<MobileTab>('work-orders')
 
   // Direct-mode toggle: when WMSuite Settings.auto_set_transit = 0, transfers
-  // go A → B in one shot, so there is nothing to "receive". Hide the Incoming
-  // tab, header chip, and desktop column entirely.
+  // go A → B in one shot. The Incoming tab, header chip and desktop column are
+  // hidden then, unless something is still in transit.
   const { data: wmSettingsData } = useFrappeGetCall<{ message: { auto_set_transit?: 0 | 1 } }>(
     API.getWmsuiteSettings,
     undefined,
   )
-  const useTransit = (wmSettingsData?.message?.auto_set_transit ?? 1) === 1
+  // With the switch off, stock that is already on the way must still be receivable.
+  const useTransit = (wmSettingsData?.message?.auto_set_transit ?? 1) === 1 || pendingReceives.length > 0
 
   // Material Request panel visibility (cascade resolved server-side in
   // get_pow_profile_operations: global WMSuite kill switch AND per-profile
