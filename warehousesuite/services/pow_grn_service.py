@@ -12,7 +12,13 @@ from frappe import _
 from frappe.utils import cint, flt, getdate, today
 
 from warehousesuite.services import pow_eway
-from warehousesuite.services.pow_item_matching import find_item, learn, name_key, unlearn
+from warehousesuite.services.pow_item_matching import (
+	find_item,
+	learn,
+	name_key,
+	order_line_candidate,
+	unlearn,
+)
 from warehousesuite.utils.pow_system_context import set_author, system_context
 from warehousesuite.utils.pow_uom import get_conversion_factor
 
@@ -125,8 +131,30 @@ def get_items():
 
 
 def match_line(profile, warehouses, supplier, bill):
+	return match_lines(profile, warehouses, supplier, [bill])[0]
+
+
+def match_lines(profile, warehouses, supplier, bills):
+	"""One answer per line of the bill. Photo reading, when it is on, may add suggestions at the end."""
+	from warehousesuite.services import pow_photo_reading
+
 	lines = get_order_lines(profile.company, warehouses, supplier)
-	return find_item(supplier, bill, lines)
+	answers = [find_item(supplier, bill, lines) for bill in bills]
+	open_names = [
+		i for i, answer in enumerate(answers) if answer["status"] == "none" and bills[i].get("name")
+	]
+	if open_names and lines and pow_photo_reading.is_on():
+		suggested = pow_photo_reading.suggest([bills[i]["name"] for i in open_names], lines)
+		for position, found in suggested.items():
+			index = open_names[position]
+			answers[index] = {
+				"status": "choose",
+				"by": "AI suggestion",
+				"candidates": [
+					order_line_candidate(line, bills[index], [_("suggested by AI")]) for line in found
+				],
+			}
+	return answers
 
 
 def list_recent(profile, limit=20):

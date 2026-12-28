@@ -138,6 +138,10 @@ def _candidate(item_code, line, bill, learned=None, why=None):
 	}
 
 
+def order_line_candidate(line, bill, why):
+	return _candidate(line["item_code"], line, bill, why=why)
+
+
 def _factor(item_code, uom, bill_uom, learned):
 	"""How many of our units are one unit of the bill. ``None``: ask."""
 	from warehousesuite.utils.pow_uom import find_conversion_factor

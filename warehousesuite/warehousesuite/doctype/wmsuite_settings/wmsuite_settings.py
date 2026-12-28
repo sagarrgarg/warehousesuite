@@ -19,6 +19,7 @@ class WMSuiteSettings(Document):
 		self.validate_sop_settings_permission()
 		self.validate_roles()
 		self.validate_quick_login()
+		self.validate_photo_reading()
 
 	def validate_value_difference(self):
 		"""Validate value difference settings"""
@@ -93,6 +94,21 @@ class WMSuiteSettings(Document):
 		) and sorted(roles) == sorted(self._extract_roles(before.get("quick_login_roles") or []))
 		if not same:
 			frappe.throw(_("Only System Manager can change the PIN login."), frappe.PermissionError)
+
+	def validate_photo_reading(self):
+		"""It costs money and sends photos out, so a System Manager decides."""
+		if not self.meta.has_field("photo_reading") or frappe.flags.in_install or frappe.flags.in_migrate:
+			return
+		if frappe.session.user != "Administrator" and "System Manager" not in frappe.get_roles():
+			before = self.get_doc_before_save() or frappe.get_doc(self.doctype)
+			if cint(self.photo_reading) != cint(before.photo_reading) or (self.photo_model or "") != (
+				before.photo_model or ""
+			):
+				frappe.throw(_("Only System Manager can change photo reading."), frappe.PermissionError)
+		if cint(self.photo_reading):
+			from warehousesuite.services.pow_photo_reading import check_settings
+
+			check_settings(self)
 
 	def validate_roles(self):
 		"""Validate role settings"""

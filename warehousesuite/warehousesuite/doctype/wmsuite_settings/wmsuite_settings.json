@@ -17,6 +17,9 @@
   "pin_days",
   "pin_idle_minutes",
   "quick_login_roles",
+  "photo_reading_section",
+  "photo_reading",
+  "photo_model",
   "mobile_interface_section",
   "mobile_grid_layout",
   "stock_validation_section",
@@ -116,6 +119,25 @@
    "options": "Has Role",
    "depends_on": "eval:doc.quick_login",
    "description": "A user with any role outside the floor roles needs the password. Add a role here only if its users work on the floor. System Manager, accounts, HR and manager roles can not be added."
+  },
+  {
+   "fieldname": "photo_reading_section",
+   "fieldtype": "Section Break",
+   "label": "Photo Reading (AI)"
+  },
+  {
+   "fieldname": "photo_reading",
+   "fieldtype": "Check",
+   "label": "Read Photos With AI",
+   "default": "0",
+   "description": "Fills boxes on the Dispatch and GRN screens from a photo of the number plate, driving licence, LR, supplier bill or e-way bill. A person checks every value; nothing is submitted by it. The photo is sent to the provider of the model, and each photo costs money. Needs Frappe Flow (Frappe 16). Only a System Manager can change this."
+  },
+  {
+   "fieldname": "photo_model",
+   "fieldtype": "Data",
+   "label": "Flow Model",
+   "depends_on": "eval:doc.photo_reading",
+   "description": "Name (ID) of an enabled Flow Model that can read images."
   },
   {
    "fieldname": "mobile_interface_section",
@@ -243,7 +265,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-29 07:00:00.000000",
+ "modified": "2026-12-29 08:00:00.000000",
  "modified_by": "Administrator",
  "module": "WarehouseSuite",
  "name": "WMSuite Settings",

@@ -7,7 +7,8 @@ import { useOpenScreen } from '@/hooks/useOpenScreen'
 import { listDrafts, useDraft } from '@/hooks/useDraft'
 import { DoneScreen, INPUT, ScreenHeader, SCREEN, TextField } from '@/components/shared/FloorScreen'
 import PhotoInput from '@/components/shared/PhotoInput'
-import BillLineSheet, { newBillLine, type BillLine } from './BillLineSheet'
+import PhotoReader from '@/components/shared/PhotoReader'
+import BillLineSheet, { newBillLine, type Answer, type BillLine } from './BillLineSheet'
 import type { ProfileWarehouses } from '@/types'
 
 interface SupplierRow { name: string; supplier_name: string; orders: number; lines: number }
@@ -18,8 +19,10 @@ interface OrderLine {
 }
 interface SupplierData {
 	supplier: string; supplier_name: string; lines: OrderLine[]; can_reject: boolean
-	bill_photo_required: boolean; eway_threshold: number; by_hand: boolean
+	bill_photo_required: boolean; eway_threshold: number; by_hand: boolean; photo_reading?: boolean
 }
+interface ReadLine { name: string; part_no: string; qty: number; uom: string; rate: number; hsn: string; match?: Answer }
+interface ReadBill { no?: string; date?: string; total?: number; vehicle_no?: string; lines?: ReadLine[] }
 interface Entry { received: string; damaged: string; seen: number }
 interface Draft {
 	entries: Record<string, Entry>
@@ -32,6 +35,14 @@ interface Draft {
 const EMPTY: Draft = {
 	entries: {}, billLines: [], warehouse: '', vehicle_no: '',
 	bill: { no: '', date: '', total: '', file: '' }, eway: { no: '', date: '', file: '', by_hand: false },
+}
+/** A sure match is taken over; anything else stays open until a person has chosen. */
+const fromPhoto = (l: ReadLine): BillLine => {
+	const pick = l.match?.status === 'matched' && l.match.candidates[0].factor != null ? l.match.candidates[0] : null
+	return {
+		...newBillLine(), name: l.name, part_no: l.part_no, qty: l.qty ? String(l.qty) : '', uom: l.uom, rate: l.rate ? String(l.rate) : '', hsn: l.hsn,
+		pick, factor: pick ? String(pick.factor) : '1', matched_by: pick ? l.match!.by : '', answer: pick ? undefined : l.match,
+	}
 }
 const num = (v: string) => parseFloat(v) || 0
 const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10) }
@@ -184,6 +195,14 @@ function Receive({ supplier, powProfileName, warehouses, onBack, onSaved }: { su
 	const ewayNeeded = !draft.eway.by_hand && (ewayAsked || (!!info?.eway_threshold && num(draft.bill.total) >= info.eway_threshold))
 	const missing = !draft.bill.no.trim() ? 'Enter the bill number' : !draft.bill.date ? 'Enter the bill date' : !(num(draft.bill.total) > 0) ? 'Enter the bill total' : info?.bill_photo_required && !draft.bill.file ? 'Add a photo of the bill' : ''
 
+	const useBill = (found: ReadBill) => setDraft(p => ({
+		...p,
+		vehicle_no: found.vehicle_no ?? p.vehicle_no,
+		bill: { ...p.bill, no: found.no ?? p.bill.no, date: found.date ?? p.bill.date, total: found.total ? String(found.total) : p.bill.total },
+		billLines: [...p.billLines, ...(found.lines ?? []).map(fromPhoto)],
+	}))
+	const noQty = draft.billLines.find(b => !(num(b.qty) > 0))
+
 	const submit = async () => {
 		if (saving || !info) return
 		setSaving(true)
@@ -243,13 +262,22 @@ function Receive({ supplier, powProfileName, warehouses, onBack, onSaved }: { su
 						</div>
 					)}
 					<div className="flex-1 overflow-y-auto overscroll-contain">
+						{info?.photo_reading && draft.billLines.length === 0 && (
+							<PhotoReader<ReadBill> kind="supplier_bill" label="Read the bill from a photo" className="px-3 py-2" powProfileName={powProfileName} supplier={supplier}
+								onStored={file => setBill({ file })} onUse={useBill}
+								extra={f => f.lines?.length ? (
+									<ul className="border-t border-slate-200 dark:border-slate-700">
+										{f.lines.map((l, i) => <li key={i} className="py-1.5 flex gap-3 text-sm border-b border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"><span className="flex-1">{l.name}</span><b className="tabular-nums whitespace-nowrap">{l.qty || '?'} {l.uom}</b></li>)}
+									</ul>
+								) : null} />
+						)}
 						{error && <p role="alert" className="p-3 text-sm text-red-700 dark:text-red-400">{formatPowFetchError(error, 'Could not load the orders')}</p>}
 						{isLoading && <p className="p-3 text-sm text-slate-500">Loading the orders…</p>}
 						{draft.billLines.map(b => (
 							<button key={b.id} type="button" onClick={() => setSheet(b)} className={`w-full text-left border-l-4 px-3 py-2 min-h-[56px] border-b border-b-slate-200 dark:border-b-slate-800 flex items-center gap-2 touch-manipulation ${b.pick ? 'border-l-violet-500 bg-violet-50/70 dark:bg-violet-950/20' : 'border-l-red-500 bg-red-50/70 dark:bg-red-950/20'}`}>
 								<span className="flex-1 min-w-0">
 									<span className="block text-sm font-semibold text-slate-900 dark:text-white">{b.pick?.item_name ?? b.name}</span>
-									<span className="block text-xs text-slate-700 dark:text-slate-300">{b.pick ? `“${b.name}” on the bill${b.pick.po_detail ? '' : ' · not on order'}` : 'Not matched, accounts will choose'}</span>
+									<span className="block text-xs text-slate-700 dark:text-slate-300">{b.pick ? `“${b.name}” on the bill${b.pick.po_detail ? '' : ' · not on order'}` : b.answer?.candidates.length ? 'Which item is it? Tap to choose' : 'Not matched, accounts will choose'}</span>
 								</span>
 								<span className="text-lg font-bold tabular-nums text-slate-900 dark:text-white">{b.pick ? +(num(b.qty) * num(b.factor)).toFixed(3) : b.qty} <span className="text-xs font-semibold">{b.pick?.uom ?? b.uom}</span></span>
 							</button>
@@ -266,7 +294,7 @@ function Receive({ supplier, powProfileName, warehouses, onBack, onSaved }: { su
 						<p aria-live="polite" className="text-xs font-semibold text-slate-700 dark:text-slate-200 tabular-nums mb-1.5">{info && summary}</p>
 						<div className="flex gap-2">
 							<button type="button" disabled={!info} onClick={() => setSheet(newBillLine())} className="h-12 px-3 rounded-lg border border-slate-300 dark:border-slate-600 text-sm font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 touch-manipulation"><Plus className="w-4 h-4" /> From the bill</button>
-							<button type="button" disabled={nothing} onClick={() => setStep('bill')} className="flex-1 h-12 rounded-lg bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-600 dark:disabled:text-slate-300 text-white text-base font-bold touch-manipulation">{nothing ? 'Enter a quantity' : 'Next: bill'}</button>
+							<button type="button" disabled={nothing || !!noQty} onClick={() => setStep('bill')} className="flex-1 h-12 rounded-lg bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-600 dark:disabled:text-slate-300 text-white text-base font-bold touch-manipulation">{nothing ? 'Enter a quantity' : noQty ? 'A quantity is missing' : 'Next: bill'}</button>
 						</div>
 					</footer>
 				</>
@@ -289,6 +317,10 @@ function Receive({ supplier, powProfileName, warehouses, onBack, onSaved }: { su
 							<fieldset className={`rounded-lg border-2 p-3 space-y-3 ${ewayNeeded ? 'border-red-600' : 'border-slate-200 dark:border-slate-700'}`}>
 								<legend className="px-1 text-sm font-bold text-slate-900 dark:text-white">E-way bill {ewayNeeded ? <span className="text-red-700 dark:text-red-400">compulsory</span> : <span className="font-medium text-slate-600 dark:text-slate-400">if there is one</span>}</legend>
 								{!draft.eway.by_hand && <>
+									{info?.photo_reading && (
+										<PhotoReader<{ no?: string; date?: string; vehicle_no?: string }> kind="eway_bill" label="Read the e-way bill from a photo" powProfileName={powProfileName} onStored={file => setEway({ file })}
+											onUse={f => setDraft(p => ({ ...p, vehicle_no: f.vehicle_no ?? p.vehicle_no, eway: { ...p.eway, no: f.no ?? p.eway.no, date: f.date ?? p.eway.date } }))} />
+									)}
 									<div className="grid grid-cols-2 gap-3">
 										<TextField label="Number, 12 digits" numeric value={draft.eway.no} onChange={no => setEway({ no })} />
 										<TextField label="Date" type="date" value={draft.eway.date} onChange={date => setEway({ date })} />

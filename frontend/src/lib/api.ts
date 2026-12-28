@@ -78,6 +78,8 @@ export const API = {
 	getDispatchItems: `${DISPATCH_BASE}.get_dispatch_items`,
 	createDispatch: `${DISPATCH_BASE}.create_dispatch`,
 
+	readPhoto: 'warehousesuite.api.pow_photo_reading.read_photo',
+
 	// PIN login
 	pinLogin: `${PIN_BASE}.login`,
 	setPin: `${PIN_BASE}.set_pin`,

@@ -3,6 +3,7 @@ import { useFrappeGetCall } from 'frappe-react-sdk'
 import { Check, ChevronRight, Plus, Search, Truck, X } from 'lucide-react'
 import { API, formatPowFetchError, unwrap } from '@/lib/api'
 import { DoneScreen, ScreenHeader as Header, SCREEN, TextField as Text } from '@/components/shared/FloorScreen'
+import PhotoReader from '@/components/shared/PhotoReader'
 import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { useOpenScreen } from '@/hooks/useOpenScreen'
 import { listDrafts, useDraft } from '@/hooks/useDraft'
@@ -20,7 +21,7 @@ interface OpenOrder {
 	waiting: 0 | 1
 }
 interface RecentLoad { name: string; customer_name: string; delivery_note: string; vehicle_no: string; docstatus: 0 | 1 | 2 }
-interface Order { sales_order: string; customer_name: string; transaction_date: string; lines: OrderLine[]; rest_default: Rest }
+interface Order { sales_order: string; customer_name: string; transaction_date: string; lines: OrderLine[]; rest_default: Rest; photo_reading?: boolean }
 type Rest = 'Keep pending' | 'Close the rest'
 
 interface Draft {
@@ -267,6 +268,16 @@ function LoadOrder({ salesOrder, powProfileName, onBack, onSaved }: { salesOrder
 					<div className="flex-1 overflow-y-auto p-4">
 						<div className="max-w-xl space-y-4">
 							<p className="text-sm font-semibold text-slate-900 dark:text-white tabular-nums">{summary}</p>
+							{order?.photo_reading && (
+								<div className="space-y-1">
+									<div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+										{([['number_plate', 'Number plate'], ['driving_licence', 'Driving licence'], ['lorry_receipt', 'LR / bilty']] as const).map(([kind, label]) => (
+											<PhotoReader<Partial<Draft>> key={kind} kind={kind} label={label} powProfileName={powProfileName} onUse={found => setDraft(p => ({ ...p, ...found }))} />
+										))}
+									</div>
+									<p className="text-xs text-slate-600 dark:text-slate-400">These photos are read and not kept. Never photograph an Aadhaar card.</p>
+								</div>
+							)}
 							<Text label="Vehicle number" value={draft.vehicle_no} upper onChange={v => setDraft(p => ({ ...p, vehicle_no: v }))} />
 							<Text label="Driver name" value={draft.driver_name} onChange={v => setDraft(p => ({ ...p, driver_name: v }))} />
 							<Text label="LR / bilty number, if there is one" value={draft.lr_no} onChange={v => setDraft(p => ({ ...p, lr_no: v }))} />

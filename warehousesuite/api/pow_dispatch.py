@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 
 from warehousesuite.services import pow_dispatch_service as service
+from warehousesuite.services import pow_photo_reading
 from warehousesuite.utils.pow_requests import run_once
 from warehousesuite.utils.pow_warehouse_scope import (
 	assert_warehouses_in_scope,
@@ -45,6 +46,7 @@ def get_dispatch_order(pow_profile, sales_order):
 		"status": so.status,
 		"lines": lines,
 		"rest_default": service.default_rest(),
+		"photo_reading": pow_photo_reading.is_on(),
 	}
 
 

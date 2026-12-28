@@ -3,7 +3,7 @@
 import frappe
 from frappe import _
 
-from warehousesuite.services import pow_eway
+from warehousesuite.services import pow_eway, pow_photo_reading
 from warehousesuite.services import pow_grn_service as service
 from warehousesuite.utils.pow_requests import run_once
 from warehousesuite.utils.pow_warehouse_scope import (
@@ -48,6 +48,7 @@ def get_grn_supplier(pow_profile, supplier):
 		"bill_photo_required": pow_eway.enforced_by_bns(),
 		"eway_threshold": pow_eway.default_threshold(),
 		"by_hand": pow_eway.by_hand_is_known(),
+		"photo_reading": pow_photo_reading.is_on(),
 	}
 
 

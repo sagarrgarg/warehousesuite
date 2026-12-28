@@ -31,7 +31,11 @@ export interface BillLine {
 	pick: Candidate | null
 	factor: string
 	matched_by: string
+	/** What was found for a line read from a photo, until a person has looked at it. */
+	answer?: Answer
 }
+
+export type Answer = { status: 'matched' | 'choose' | 'none'; by: string; candidates: Candidate[] }
 
 export const newBillLine = (): BillLine => ({ id: safeUuid(), name: '', part_no: '', qty: '', uom: '', rate: '', hsn: '', damaged: '', pick: null, factor: '1', matched_by: '' })
 
@@ -45,12 +49,10 @@ interface Props {
 	onClose: () => void
 }
 
-type Answer = { status: 'matched' | 'choose' | 'none'; by: string; candidates: Candidate[] }
-
 /** Type a line of the bill, see which of our items it can be, and confirm it. */
 export default function BillLineSheet({ powProfileName, supplier, initial, canReject, onSave, onRemove, onClose }: Props) {
 	const [line, setLine] = useState(initial)
-	const [answer, setAnswer] = useState<Answer | null>(null)
+	const [answer, setAnswer] = useState<Answer | null>(initial.answer ?? null)
 	const [picking, setPicking] = useState(false)
 	const [busy, setBusy] = useState(false)
 	const [problem, setProblem] = useState('')
@@ -143,7 +145,7 @@ export default function BillLineSheet({ powProfileName, supplier, initial, canRe
 				<div className="flex gap-2 px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-200 dark:border-slate-700">
 					{onRemove && <button type="button" onClick={onRemove} className="h-12 px-4 rounded-lg border border-red-300 text-red-700 dark:text-red-400 text-sm font-semibold touch-manipulation">Remove</button>}
 					{showResult ? (
-						<button type="button" disabled={!!missing} onClick={() => onSave(line)} className="flex-1 h-12 rounded-lg bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-600 text-white text-sm font-bold touch-manipulation">{missing || (line.pick ? 'Use this item' : 'Leave it to accounts')}</button>
+						<button type="button" disabled={!!missing} onClick={() => onSave({ ...line, answer: undefined })} className="flex-1 h-12 rounded-lg bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-600 text-white text-sm font-bold touch-manipulation">{missing || (line.pick ? 'Use this item' : 'Leave it to accounts')}</button>
 					) : (
 						<button type="button" disabled={!!missing || busy} onClick={find} className="flex-1 h-12 rounded-lg bg-blue-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-600 text-white text-sm font-bold touch-manipulation">{busy ? 'Looking…' : missing || 'Find our item'}</button>
 					)}

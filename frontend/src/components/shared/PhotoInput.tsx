@@ -6,7 +6,7 @@ import { formatPowFetchError } from '@/lib/api'
 const MAX_SIDE = 2000
 
 /** Phone cameras make files of many MB; a bill stays readable at this size. */
-async function shrink(file: File): Promise<File> {
+export async function shrink(file: File): Promise<File> {
 	if (!file.type.startsWith('image/')) return file
 	try {
 		const image = await createImageBitmap(file)
