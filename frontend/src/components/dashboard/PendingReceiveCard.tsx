@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react'
 import { useFrappePostCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import { AlertTriangle, X, ArrowRight, Clock } from 'lucide-react'
+import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { API, unwrap, isError, formatPowFetchError } from '@/lib/api'
 import type { TransferReceiveGroup, ConcernData } from '@/types'
 
@@ -38,7 +39,7 @@ export default function PendingReceiveCard({ group, company, onReceived, index =
   const [concernFor, setConcernFor] = useState(false)
   const [concern, setConcern] = useState<ConcernData>({ ...DEFAULT_CONCERN })
 
-  const { call: receiveTransfer } = useFrappePostCall(API.receiveTransfer)
+  const { call: receiveTransfer } = useSaveOnce(API.receiveTransfer)
   const { call: raiseConcern } = useFrappePostCall(API.createConcern)
 
   const pendingItems = group.items.filter(i => i.remaining_qty > 0)

@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from 'react'
 import { useFrappePostCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import { ArrowLeft, Loader2, Check, Hammer, AlertTriangle, RefreshCw, Package } from 'lucide-react'
+import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { API, unwrap, formatPowFetchError } from '@/lib/api'
 import type { WODetail, ContinuousSummary } from '@/types'
 
@@ -42,7 +43,7 @@ export default function FinishManufactureDialog({ open, wo, onClose, onDone, pow
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   const { call: fetchSummary } = useFrappePostCall(API.continuousConsumptionSummary)
-  const { call: doFinish } = useFrappePostCall(API.continuousFinishWO)
+  const { call: doFinish } = useSaveOnce(API.continuousFinishWO)
 
   const qtyParsed = qtyFromInput(qtyInput)
   const qtyError =

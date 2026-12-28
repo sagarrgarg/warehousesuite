@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { useFrappeGetCall, useFrappePostCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import { ArrowLeft, PackageSearch, Check, X, Save, Trash2, Plus, ChevronDown, Search, Hash, Minus } from 'lucide-react'
+import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { API, unwrap, isError, formatPowFetchError } from '@/lib/api'
 import { useCompany } from '@/hooks/useBoot'
 import ConfirmDialog from '@/components/ConfirmDialog'
@@ -260,8 +261,8 @@ export default function StockCountModal({ open, onClose, warehouses, powProfileN
 		setActiveKey(null)
 	}
 
-	const { call: submitCount } = useFrappePostCall(API.createAndSubmitStockCount)
-	const { call: submitMatch } = useFrappePostCall(API.createStockMatchEntry)
+	const { call: submitCount } = useSaveOnce(API.createAndSubmitStockCount)
+	const { call: submitMatch } = useSaveOnce(API.createStockMatchEntry)
 	const { call: saveDraft } = useFrappePostCall(API.saveDraft)
 	const { call: deleteDoc } = useFrappePostCall(API.deleteDoc)
 

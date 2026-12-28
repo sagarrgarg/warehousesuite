@@ -29,6 +29,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, nowtime, today
 
+from warehousesuite.services.pow_batch_serial_service import apply_batch_serial_selection
+
 # ---------------------------------------------------------------------------
 # Consumption
 # ---------------------------------------------------------------------------
@@ -154,7 +156,7 @@ def consume_materials_for_wo(wo_name, items, batch_serial_data=None):
 	if not se.items:
 		frappe.throw(_("No valid items to consume"))
 
-	_apply_batch_serial_to_rows(se, batch_serial_data)
+	apply_batch_serial_selection(se, batch_serial_data)
 
 	frappe.db.begin()
 	try:
@@ -704,22 +706,3 @@ def _get_latest_valuation_rate(item_code, warehouse):
 		)
 		or 0
 	)
-
-
-def _apply_batch_serial_to_rows(se, batch_serial_data):
-	"""Set batch_no / serial_no on SE rows from batch_serial_data dict."""
-	if not batch_serial_data:
-		return
-	for se_row in se.items:
-		entries = batch_serial_data.get(se_row.item_code)
-		if not entries:
-			continue
-		first = entries[0] if isinstance(entries, list) else entries
-		if not first:
-			continue
-		if first.get("batch_no"):
-			se_row.batch_no = first["batch_no"]
-			se_row.use_serial_batch_fields = 1
-		if first.get("serial_no"):
-			se_row.serial_no = first["serial_no"]
-			se_row.use_serial_batch_fields = 1

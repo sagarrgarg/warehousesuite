@@ -1,6 +1,8 @@
 import frappe
 from frappe.utils import add_days, date_diff, getdate, nowdate
 
+from warehousesuite.utils.pow_warehouse_scope import assert_pow_or_desk_user
+
 THRESHOLD_UNDER_TIME = 3
 THRESHOLD_DELAY = 5
 
@@ -12,6 +14,7 @@ def get_so_dispatch_dashboard_data(
 	if frappe.session.user == "Guest":
 		frappe.throw(frappe._("Please log in"), frappe.PermissionError)
 
+	assert_pow_or_desk_user("Sales Order")
 	can_read_so = bool(frappe.has_permission("Sales Order", "read"))
 
 	filters = {"per_delivered": ["<", 100], "docstatus": 1, "status": ["not in", ["Closed", "Cancelled"]]}

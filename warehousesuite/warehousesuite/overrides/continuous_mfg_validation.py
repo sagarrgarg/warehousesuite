@@ -91,8 +91,9 @@ def _validate_consumption_entry(doc, wo):
 				title=_("Wrong Source Warehouse"),
 			)
 
-		# Rule 3: no duplicate item rows within this entry
-		if item_code in seen_in_this_entry:
+		# Rule 3: no duplicate item rows within this entry (one row per batch is fine)
+		row_key = (item_code, row.get("batch_no") or "")
+		if row_key in seen_in_this_entry:
 			frappe.throw(
 				_(
 					"Item {0} appears in more than one row of this "
@@ -100,7 +101,7 @@ def _validate_consumption_entry(doc, wo):
 				).format(frappe.bold(item_code)),
 				title=_("Duplicate Item Row"),
 			)
-		seen_in_this_entry.add(item_code)
+		seen_in_this_entry.add(row_key)
 
 
 # ---------------------------------------------------------------------------

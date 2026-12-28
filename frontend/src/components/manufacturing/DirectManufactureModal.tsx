@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo } from 'react'
 import { useFrappeGetCall, useFrappePostCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import { ArrowLeft, Loader2, Check, Zap, AlertTriangle, Package, RefreshCw, Hash } from 'lucide-react'
+import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { API, unwrap, formatPowFetchError } from '@/lib/api'
 import { useCompany } from '@/hooks/useBoot'
 import ItemSearchInput from '@/components/shared/ItemSearchInput'
@@ -85,7 +86,7 @@ export default function DirectManufactureModal({ open, onClose, warehouses, powP
 
   const { call: fetchBom } = useFrappePostCall(API.getBomDetails)
   const { call: fetchBomList } = useFrappePostCall(API.getBomsForItem)
-  const { call: submitManufacture } = useFrappePostCall(API.directManufacture)
+  const { call: submitManufacture } = useSaveOnce(API.directManufacture)
 
   const allWhs = useMemo(() => {
     const all: string[] = []

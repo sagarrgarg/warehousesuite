@@ -124,33 +124,21 @@ def close_pow_session(session_name):
 
 
 def get_all_child_warehouses(parent_warehouse, exclude_in_transit_warehouse=None):
-	"""Recursively get all child warehouses under a parent warehouse, excluding group and in-transit warehouses"""
-	child_warehouses = []
-
-	# Get direct children, excluding group warehouses and in-transit warehouses
-	children = frappe.get_all(
+	"""Return every non-group warehouse below a warehouse, at any depth, without the transit one."""
+	found = []
+	for child in frappe.get_all(
 		"Warehouse",
-		filters={
-			"parent_warehouse": parent_warehouse,
-			"is_group": 0,  # Exclude group warehouses
-		},
-		fields=["name", "warehouse_name", "warehouse_type"],
-	)
-
-	for child in children:
-		# Skip in-transit warehouses if specified
+		filters={"parent_warehouse": parent_warehouse},
+		fields=["name", "warehouse_name", "is_group"],
+		order_by="name",
+	):
 		if exclude_in_transit_warehouse and child.name == exclude_in_transit_warehouse:
 			continue
-
-		# Only add non-group warehouses
-		if not child.get("is_group"):
-			child_warehouses.append({"name": child.name, "warehouse_name": child.warehouse_name})
-
-		# Recursively get children of this child
-		grand_children = get_all_child_warehouses(child.name, exclude_in_transit_warehouse)
-		child_warehouses.extend(grand_children)
-
-	return child_warehouses
+		if child.is_group:
+			found.extend(get_all_child_warehouses(child.name, exclude_in_transit_warehouse))
+		else:
+			found.append({"name": child.name, "warehouse_name": child.warehouse_name})
+	return found
 
 
 @frappe.whitelist()
@@ -278,6 +266,10 @@ def get_items_for_dropdown(warehouse=None, show_only_stock_items=False, pow_prof
 
 			_p, allowed = validate_pow_profile_access(pow_profile, scope="source")
 			assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
+		else:
+			from warehousesuite.utils.pow_warehouse_scope import assert_pow_or_desk_user
+
+			assert_pow_or_desk_user("Item")
 		if warehouse and show_only_stock_items:
 			# Use efficient JOIN query for items with stock (like stock count)
 			items = frappe.db.sql(
@@ -346,6 +338,8 @@ def get_items_for_dropdown(warehouse=None, show_only_stock_items=False, pow_prof
 
 		return result
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.logger().error(f"Error in get_items_for_dropdown: {e!s}")
 		return []
@@ -354,6 +348,9 @@ def get_items_for_dropdown(warehouse=None, show_only_stock_items=False, pow_prof
 @frappe.whitelist()
 def get_item_uoms(item_code):
 	"""Get available UOMs for an item with conversion factors."""
+	from warehousesuite.utils.pow_warehouse_scope import assert_pow_or_desk_user
+
+	assert_pow_or_desk_user("Item")
 	item = frappe.get_doc("Item", item_code)
 	allowed_uoms = [item.stock_uom]
 	uom_conversions = {item.stock_uom: 1}
@@ -606,648 +603,444 @@ def create_transfer_stock_entry(
 	remarks=None,
 	pow_profile=None,
 	batch_serial_data=None,
+	via_transit=None,
+	request_id=None,
 ):
-	"""Create stock entry for transfer (source -> in-transit) with proper stock ledger fields"""
-	try:
-		from warehousesuite.utils.pow_warehouse_scope import (
-			assert_warehouses_in_scope,
-			get_pow_profile_delivery_warehouse_scope,
-			validate_pow_profile_access,
-		)
+	"""Send stock from one warehouse to another.
 
+	With the transit switch in WMSuite Settings on, the stock goes to the transit warehouse
+	and has to be received. With it off the stock moves straight to the target, unless
+	``via_transit`` asks for transit. ``company`` is ignored: it is the profile's company.
+	"""
+	from warehousesuite.utils.pow_requests import run_once
+
+	return run_once(
+		request_id,
+		lambda: _create_transfer(
+			source_warehouse,
+			target_warehouse,
+			in_transit_warehouse,
+			items,
+			session_name=session_name,
+			remarks=remarks,
+			pow_profile=pow_profile,
+			batch_serial_data=batch_serial_data,
+			via_transit=via_transit,
+		),
+	)
+
+
+def _create_transfer(
+	source_warehouse,
+	target_warehouse,
+	in_transit_warehouse,
+	items,
+	session_name=None,
+	remarks=None,
+	pow_profile=None,
+	batch_serial_data=None,
+	via_transit=None,
+):
+	from warehousesuite.services.pow_batch_serial_service import (
+		assert_batch_qty_matches,
+		group_batch_serial_entries,
+	)
+	from warehousesuite.utils.pow_transit import is_transit_compulsory
+	from warehousesuite.utils.pow_uom import get_conversion_factor
+	from warehousesuite.utils.pow_warehouse_scope import (
+		assert_warehouses_in_scope,
+		get_pow_profile_delivery_warehouse_scope,
+		validate_pow_profile_access,
+	)
+
+	try:
 		profile, source_allowed = validate_pow_profile_access(
 			pow_profile, scope="source", operation="material_transfer"
 		)
+		if not source_warehouse or not target_warehouse:
+			frappe.throw(_("Source and Target warehouses are required"))
+		if source_warehouse == target_warehouse:
+			frappe.throw(_("Source and Target warehouses must be different"))
 		assert_warehouses_in_scope([source_warehouse], source_allowed, label="Source warehouse")
 		delivery_allowed = get_pow_profile_delivery_warehouse_scope(pow_profile)
 		assert_warehouses_in_scope([target_warehouse], delivery_allowed, label="Target warehouse")
 
-		# Parse items
-		try:
-			items = frappe.parse_json(items)
-		except Exception:
-			frappe.throw(_("Invalid items data format"))
-
-		# Parse batch/serial data if provided
-		bs_data = {}
-		if batch_serial_data:
-			try:
-				bs_data = frappe.parse_json(batch_serial_data)
-			except Exception:
-				frappe.throw(_("Invalid batch/serial data format"))
-
-		# WMSuite Settings: when auto_set_transit=0, transfers go A → B in one
-		# shot (no transit hop). Receive list naturally hides them because it
-		# filters on add_to_transit=1.
-		use_transit = bool(
-			cint(frappe.db.get_single_value("WMSuite Settings", "auto_set_transit", cache=True) or 0)
-		)
-
-		# Basic input validation
-		if not source_warehouse or not target_warehouse:
-			frappe.logger().warning(
-				f"Missing warehouse: source={source_warehouse}, target={target_warehouse}"
-			)
-			frappe.throw(_("Source and Target warehouses are required"))
-
-		if use_transit and not in_transit_warehouse:
-			frappe.logger().warning(
-				f"Missing transit warehouse (transit mode is ON): "
-				f"source={source_warehouse}, target={target_warehouse}"
-			)
-			frappe.throw(_("Transit warehouse is required when Auto Set Transit is enabled"))
-
-		if (
-			use_transit
-			and profile.in_transit_warehouse
-			and in_transit_warehouse != profile.in_transit_warehouse
-		):
-			frappe.throw(
-				_("In-Transit warehouse '{0}' does not match POW Profile '{1}'.").format(
-					in_transit_warehouse, pow_profile
-				),
-				frappe.PermissionError,
-			)
-
+		items = frappe.parse_json(items)
 		if not items or not isinstance(items, list):
-			frappe.logger().warning(f"Invalid items format: {items}")
 			frappe.throw(_("Items list is required"))
+		bs_data = (frappe.parse_json(batch_serial_data) if batch_serial_data else None) or {}
 
-		# Effective destination warehouse for both Stock Entry header and per-row
-		# t_warehouse. In transit mode it's the transit hop; in direct mode it's
-		# the final target.
-		effective_to_warehouse = in_transit_warehouse if use_transit else target_warehouse
+		use_transit = is_transit_compulsory() or bool(cint(via_transit))
+		if use_transit:
+			in_transit_warehouse = in_transit_warehouse or profile.in_transit_warehouse
+			if not in_transit_warehouse:
+				frappe.throw(_("Transit warehouse is required for this transfer"))
+			if profile.in_transit_warehouse and in_transit_warehouse != profile.in_transit_warehouse:
+				frappe.throw(
+					_("In-Transit warehouse '{0}' does not match POW Profile '{1}'.").format(
+						in_transit_warehouse, pow_profile
+					),
+					frappe.PermissionError,
+				)
+		to_warehouse = in_transit_warehouse if use_transit else target_warehouse
 
-		# Create stock entry
 		stock_entry = frappe.new_doc("Stock Entry")
 		stock_entry.stock_entry_type = "Material Transfer"
-		stock_entry.company = company
+		stock_entry.company = profile.company
 		stock_entry.from_warehouse = source_warehouse
-		stock_entry.to_warehouse = effective_to_warehouse
-		if use_transit:
-			stock_entry.add_to_transit = 1
+		stock_entry.to_warehouse = to_warehouse
+		stock_entry.add_to_transit = 1 if use_transit else 0
 		stock_entry.posting_date = frappe.utils.today()
 		stock_entry.posting_time = frappe.utils.nowtime()
-
-		# Add items — if batch/serial data exists, split into per-batch rows
-		for item in items:
-			if not item.get("item_code") or not item.get("qty") or not item.get("uom"):
-				frappe.throw(_("Item Code, Quantity and UOM are required for all items"))
-
-			item_doc = frappe.get_doc("Item", item["item_code"])
-
-			conversion_factor = (
-				frappe.get_value(
-					"UOM Conversion Detail",
-					{"parent": item["item_code"], "uom": item["uom"]},
-					"conversion_factor",
-				)
-				or 1.0
-			)
-
-			valuation_rate = (
-				frappe.get_value(
-					"Stock Ledger Entry",
-					{"item_code": item["item_code"], "warehouse": source_warehouse, "is_cancelled": 0},
-					"valuation_rate",
-					order_by="posting_date desc, posting_time desc, creation desc",
-				)
-				or 0
-			)
-
-			# Check if this item has batch/serial selections
-			item_bs = bs_data.get(item["item_code"]) if bs_data else None
-
-			if item_bs and isinstance(item_bs, list) and len(item_bs) > 0:
-				# Multi-batch: one SE Detail row per batch entry
-				for bs_entry in item_bs:
-					entry_qty = flt(bs_entry.get("qty", 0))
-					if entry_qty <= 0:
-						continue
-					stock_entry.append(
-						"items",
-						{
-							"item_code": item["item_code"],
-							"item_name": item_doc.item_name,
-							"description": item_doc.description,
-							"qty": entry_qty,
-							"transfer_qty": flt(entry_qty * conversion_factor),
-							"uom": item["uom"],
-							"stock_uom": item_doc.stock_uom,
-							"conversion_factor": conversion_factor,
-							"s_warehouse": source_warehouse,
-							"t_warehouse": effective_to_warehouse,
-							"basic_rate": flt(valuation_rate),
-							"basic_amount": flt(valuation_rate * entry_qty),
-							"valuation_rate": valuation_rate,
-							"allow_zero_valuation_rate": 1 if valuation_rate == 0 else 0,
-							"batch_no": bs_entry.get("batch_no") or None,
-							"serial_no": bs_entry.get("serial_no") or None,
-							"use_serial_batch_fields": 1
-							if (bs_entry.get("batch_no") or bs_entry.get("serial_no"))
-							else 0,
-						},
-					)
-			else:
-				# No batch/serial — single row
-				qty = flt(item["qty"])
-				stock_entry.append(
-					"items",
-					{
-						"item_code": item["item_code"],
-						"item_name": item_doc.item_name,
-						"description": item_doc.description,
-						"qty": qty,
-						"transfer_qty": flt(qty * conversion_factor),
-						"uom": item["uom"],
-						"stock_uom": item_doc.stock_uom,
-						"conversion_factor": conversion_factor,
-						"s_warehouse": source_warehouse,
-						"t_warehouse": effective_to_warehouse,
-						"basic_rate": flt(valuation_rate),
-						"basic_amount": flt(valuation_rate * qty),
-						"valuation_rate": valuation_rate,
-						"allow_zero_valuation_rate": 1 if valuation_rate == 0 else 0,
-					},
-				)
-
-		# Set custom field for final target warehouse
 		stock_entry.custom_for_which_warehouse_to_transfer = target_warehouse
-
-		# Set POW Session ID if provided
 		if session_name:
 			stock_entry.custom_pow_session_id = session_name
-
-		# Set remarks if provided
 		if remarks:
 			stock_entry.remarks = remarks
 
-		try:
-			# Start a new transaction
-			frappe.db.begin()
+		for item in items:
+			item_code = item.get("item_code")
+			qty = flt(item.get("qty"))
+			if not item_code or not item.get("uom") or qty <= 0:
+				frappe.throw(_("Item Code, a quantity above 0 and UOM are required for all items"))
 
-			# First try to insert without submitting to catch validation errors
-			stock_entry.insert(ignore_permissions=True)
+			item_doc = frappe.get_cached_doc("Item", item_code)
+			conversion_factor = get_conversion_factor(item_code, item["uom"])
+			valuation_rate = flt(
+				frappe.db.get_value(
+					"Stock Ledger Entry",
+					{"item_code": item_code, "warehouse": source_warehouse, "is_cancelled": 0},
+					"valuation_rate",
+					order_by="posting_date desc, posting_time desc, creation desc",
+				)
+			)
 
-			# If insert succeeds, try to submit
-			try:
-				stock_entry.submit()
-
-				# If both succeed, commit the transaction
-				frappe.db.commit()
-
-				return {
-					"status": "success",
-					"stock_entry": stock_entry.name,
-					"message": f"Transfer created: {stock_entry.name}",
+			# The line's own picks win; the map by item code is what older clients send.
+			picks = group_batch_serial_entries(item.get("batch_serial") or bs_data.get(item_code))
+			if picks:
+				assert_batch_qty_matches(item_code, picks, qty)
+			for pick in picks or [{"qty": qty}]:
+				row = {
+					"item_code": item_code,
+					"item_name": item_doc.item_name,
+					"description": item_doc.description,
+					"qty": pick["qty"],
+					"transfer_qty": flt(pick["qty"] * conversion_factor),
+					"uom": item["uom"],
+					"stock_uom": item_doc.stock_uom,
+					"conversion_factor": conversion_factor,
+					"s_warehouse": source_warehouse,
+					"t_warehouse": to_warehouse,
+					"basic_rate": valuation_rate,
+					"basic_amount": flt(valuation_rate * pick["qty"] * conversion_factor),
+					"valuation_rate": valuation_rate,
+					"allow_zero_valuation_rate": 1 if valuation_rate == 0 else 0,
 				}
+				if pick.get("batch_no") or pick.get("serial_no"):
+					row.update(
+						batch_no=pick.get("batch_no"),
+						serial_no=pick.get("serial_no"),
+						use_serial_batch_fields=1,
+					)
+				stock_entry.append("items", row)
 
-			except Exception as submit_error:
-				# If submit fails, rollback and raise the error
-				frappe.db.rollback()
-				raise submit_error
-
-		except frappe.ValidationError as e:
-			# Handle validation errors from ERPNext
-			error_msg = str(e)
-			frappe.logger().warning(f"Validation error in transfer creation: {error_msg}")
-			frappe.db.rollback()
-
-			# Extract meaningful error messages
-			if "Insufficient stock" in error_msg.lower():
-				return {"status": "error", "error_type": "insufficient_stock", "message": error_msg}
-			elif "negative stock" in error_msg.lower():
-				return {"status": "error", "error_type": "negative_stock", "message": error_msg}
-			else:
-				return {"status": "error", "error_type": "validation_error", "message": error_msg}
-
-		except frappe.DuplicateEntryError as e:
-			frappe.logger().warning(f"Duplicate entry error in transfer creation: {e!s}")
-			frappe.db.rollback()
-			return {"status": "error", "error_type": "duplicate_entry", "message": str(e)}
-
-		except frappe.MandatoryError as e:
-			frappe.logger().warning(f"Mandatory field error in transfer creation: {e!s}")
-			frappe.db.rollback()
-			return {
-				"status": "error",
-				"error_type": "mandatory_error",
-				"message": f"Required field missing: {e!s}",
-			}
-
-		except Exception as e:
-			frappe.logger().error(f"Error in create_transfer_stock_entry: {e!s}")
-			frappe.db.rollback()
-			return {
-				"status": "error",
-				"error_type": "system_error",
-				"message": "An error occurred while creating the transfer. Please try again.",
-			}
+		return _insert_and_submit_transfer(stock_entry, _("Transfer created: {0}"))
 
 	except frappe.PermissionError:
 		raise
-	except Exception as e:
-		frappe.logger().error(f"Error preparing transfer data: {e!s}")
+	except frappe.ValidationError as e:
+		return {"status": "error", "error_type": "validation_error", "message": str(e)}
+	except Exception:
+		frappe.log_error(title="POW transfer could not be prepared")
 		return {
 			"status": "error",
 			"error_type": "system_error",
-			"message": "An error occurred while preparing the transfer data. Please try again.",
+			"message": _("An error occurred while preparing the transfer data. Please try again."),
 		}
 
 
-def _get_warehouses_for_receive_filter(warehouse):
-	"""Get list of warehouses to match: the warehouse itself, its children, and its parent.
-	This ensures we match when:
-	- dest = selected (e.g. Finished Goods - RKCW)
-	- dest = child of selected (e.g. a sub-warehouse)
-	- dest = parent of selected (e.g. Finished Goods when user selected Finished Goods - RKCW)
-	"""
-	if not warehouse:
-		return []
-	warehouses = [warehouse]
-	children = get_all_child_warehouses(warehouse)
-	warehouses.extend(c["name"] for c in children)
-	# Add parent so we match transfers destined to parent warehouse
-	parent = frappe.db.get_value("Warehouse", warehouse, "parent_warehouse")
-	if parent:
-		warehouses.append(parent)
-	return list(dict.fromkeys(warehouses))  # dedupe preserving order
+def _insert_and_submit_transfer(stock_entry, message):
+	"""Save and submit a transfer completely or not at all; answer in the shape the app expects."""
+	try:
+		stock_entry.insert(ignore_permissions=True)
+		stock_entry.submit()
+		frappe.db.commit()
+	except frappe.ValidationError as e:
+		frappe.db.rollback()
+		error_msg = str(e)
+		lowered = error_msg.lower()
+		error_type = "validation_error"
+		if "insufficient stock" in lowered:
+			error_type = "insufficient_stock"
+		elif "negative stock" in lowered:
+			error_type = "negative_stock"
+		return {"status": "error", "error_type": error_type, "message": error_msg}
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(title="POW transfer could not be saved")
+		return {
+			"status": "error",
+			"error_type": "system_error",
+			"message": _("An error occurred while saving the transfer. Please try again."),
+		}
+	return {
+		"status": "success",
+		"stock_entry": stock_entry.name,
+		"message": message.format(stock_entry.name),
+	}
 
 
 @frappe.whitelist()
 def get_transfer_receive_data(default_warehouse=None, warehouses=None, pow_profile=None):
-	"""Get transfer receive data filtered by warehouse(s).
+	"""Transfers on their way to the profile's own warehouses, with what is still pending.
 
-	Args:
-	    default_warehouse: Single warehouse (legacy, expands to include children/parent).
-	    warehouses: JSON list of warehouse names. Each is expanded via
-	                ``_get_warehouses_for_receive_filter`` so children/parents are included.
-	    pow_profile: POW Profile name. When set, restricts destinations to **target**
-	                warehouses on that profile (plus descendants), asserts the user is on
-	                the profile, and **ignores** ``warehouses`` / ``default_warehouse`` for
-	                filtering so the client cannot widen scope. Use this for the POW
-	                dashboard incoming list.
+	``default_warehouse`` and ``warehouses`` are ignored: the profile decides the scope, so a
+	client cannot widen it. They are kept so that older clients do not break.
 	"""
-	try:
-		sql_query = """
-        SELECT
-            se.posting_date AS posting_date,
-            se.creation AS sent_datetime,
-            se.name AS stock_entry,
-            sei.name AS ste_detail,
-            sei.s_warehouse AS source_warehouse,
-            sei.t_warehouse AS in_transit_warehouse,
-            se.custom_for_which_warehouse_to_transfer AS dest_warehouse,
-            sei.item_code,
-            sei.item_name,
-            sei.qty,
-            sei.uom,
-            IFNULL(sei.transferred_qty, 0) AS transferred_qty,
-            u.full_name AS created_by,
-            se.custom_pow_session_id AS pow_session_id,
-            se.remarks AS remarks,
-            sei.serial_and_batch_bundle,
-            sei.batch_no,
-            i.has_batch_no,
-            i.has_serial_no
+	from warehousesuite.utils.pow_transit import MAYBE_PENDING_SQL, add_pending_qty
+	from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-        FROM
-            `tabStock Entry` se
-        INNER JOIN
-            `tabStock Entry Detail` sei ON se.name = sei.parent
-        INNER JOIN
-            `tabItem` i ON sei.item_code = i.name
-        LEFT JOIN
-            `tabUser` u ON se.owner = u.email
-        WHERE
-            se.add_to_transit = 1
-            AND se.docstatus = 1
-            AND (sei.qty > IFNULL(sei.transferred_qty, 0))
-            AND (se.outgoing_stock_entry IS NULL OR se.outgoing_stock_entry = '')
-        """
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source")
+	if not allowed:
+		return []
 
-		params = []
-		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			se.posting_date,
+			se.creation AS sent_datetime,
+			se.name AS stock_entry,
+			sei.name AS ste_detail,
+			sei.s_warehouse AS source_warehouse,
+			sei.t_warehouse AS in_transit_warehouse,
+			se.custom_for_which_warehouse_to_transfer AS dest_warehouse,
+			sei.item_code,
+			sei.item_name,
+			sei.qty,
+			sei.transfer_qty,
+			sei.conversion_factor,
+			sei.uom,
+			i.stock_uom,
+			u.full_name AS created_by,
+			se.custom_pow_session_id AS pow_session_id,
+			se.remarks,
+			sei.serial_and_batch_bundle,
+			sei.batch_no,
+			i.has_batch_no,
+			i.has_serial_no
+		FROM `tabStock Entry` se
+		INNER JOIN `tabStock Entry Detail` sei ON se.name = sei.parent
+		INNER JOIN `tabItem` i ON sei.item_code = i.name
+		LEFT JOIN `tabUser` u ON se.owner = u.name
+		WHERE se.add_to_transit = 1
+			AND se.docstatus = 1
+			AND {MAYBE_PENDING_SQL}
+			AND (se.outgoing_stock_entry IS NULL OR se.outgoing_stock_entry = '')
+			AND se.custom_for_which_warehouse_to_transfer IN %s
+		ORDER BY se.posting_date DESC, se.creation DESC, sei.idx
+		""",
+		(tuple(allowed),),
+		as_dict=True,
+	)
+	rows = [r for r in add_pending_qty(rows, name_field="ste_detail") if r.remaining_qty > 0]
+	if not rows:
+		return []
 
-		_p, wh_list = validate_pow_profile_access(pow_profile, scope="source")
-		wh_list = [w.strip() for w in (wh_list or []) if w and w.strip()]
-		if not wh_list:
-			return []
-		profile_scoped = True
+	whole_uoms = set(frappe.get_all("UOM", filters={"must_be_whole_number": 1}, pluck="name"))
+	groups = {}
+	for row in rows:
+		group = groups.setdefault(
+			row.stock_entry,
+			{
+				"stock_entry": row.stock_entry,
+				"posting_date": row.posting_date,
+				"sent_datetime": str(row.sent_datetime) if row.sent_datetime else None,
+				"source_warehouse": row.source_warehouse,
+				"in_transit_warehouse": row.in_transit_warehouse,
+				"dest_warehouse": row.dest_warehouse,
+				"ref_so": None,
+				"created_by": row.created_by,
+				"pow_session_id": row.pow_session_id,
+				"remarks": row.remarks,
+				"items": [],
+			},
+		)
+		group["items"].append(
+			{
+				"ste_detail": row.ste_detail,
+				"item_code": row.item_code,
+				"item_name": row.item_name,
+				"qty": row.qty,
+				"uom": row.uom,
+				"stock_uom": row.stock_uom or row.uom,
+				"conversion_factor": flt(row.conversion_factor) or 1.0,
+				"uom_must_be_whole_number": row.uom in whole_uoms,
+				"stock_uom_must_be_whole_number": row.stock_uom in whole_uoms,
+				"transferred_qty": row.transferred_qty,
+				"remaining_qty": row.remaining_qty,
+				"has_batch_no": row.has_batch_no,
+				"has_serial_no": row.has_serial_no,
+				"serial_and_batch_bundle": row.serial_and_batch_bundle,
+				"batch_no": row.batch_no,
+			}
+		)
 
-		if wh_list:
-			if profile_scoped:
-				all_dest = list(dict.fromkeys(wh_list))
-			else:
-				all_dest = []
-				for wh in wh_list:
-					all_dest.extend(_get_warehouses_for_receive_filter(wh))
-				all_dest = list(dict.fromkeys(w.strip() for w in all_dest if w and w.strip()))
-			if all_dest:
-				placeholders = ", ".join(["%s"] * len(all_dest))
-				sql_query += f" AND se.custom_for_which_warehouse_to_transfer IN ({placeholders})"
-				params = all_dest
-			else:
-				return []
-		elif default_warehouse:
-			dest_warehouses = _get_warehouses_for_receive_filter(default_warehouse)
-			dest_warehouses = [w.strip() for w in dest_warehouses if w and w.strip()]
-			if dest_warehouses:
-				placeholders = ", ".join(["%s"] * len(dest_warehouses))
-				sql_query += f" AND se.custom_for_which_warehouse_to_transfer IN ({placeholders})"
-				params = dest_warehouses
+	open_concerns = {}
+	for concern in frappe.get_all(
+		"POW Stock Concern",
+		filters={
+			"source_document_type": "Stock Entry",
+			"source_document": ["in", list(groups)],
+			"status": "Open",
+			"docstatus": 1,
+		},
+		fields=[
+			"name",
+			"concern_description",
+			"priority",
+			"reported_by",
+			"reported_date",
+			"source_document",
+		],
+	):
+		open_concerns.setdefault(concern.pop("source_document"), []).append(concern)
 
-		sql_query += " ORDER BY se.posting_date DESC"
+	for name, group in groups.items():
+		items = group["items"]
+		done = sum(flt(i["transferred_qty"]) / flt(i["qty"]) for i in items if flt(i["qty"]))
+		group["completion_percentage"] = flt(done / len(items) * 100, 1)
+		group["status"] = "Partial" if done > 0 else "Pending"
+		group["completed_items"] = 0
+		group["total_items"] = len(items)
+		group["open_concerns"] = open_concerns.get(name, [])
+		group["concern_count"] = len(group["open_concerns"])
+		group["has_open_concerns"] = bool(group["open_concerns"])
 
-		# Execute the query
-		result = frappe.db.sql(sql_query, params or (), as_dict=True)
-
-		# Group by stock entry for better organization
-		grouped_data = {}
-		for row in result:
-			stock_entry = row["stock_entry"]
-			if stock_entry not in grouped_data:
-				grouped_data[stock_entry] = {
-					"stock_entry": stock_entry,
-					"posting_date": row["posting_date"],
-					"sent_datetime": str(row["sent_datetime"]) if row.get("sent_datetime") else None,
-					"source_warehouse": row["source_warehouse"],
-					"in_transit_warehouse": row["in_transit_warehouse"],
-					"dest_warehouse": row["dest_warehouse"],
-					"ref_so": row.get("ref_so"),
-					"created_by": row["created_by"],
-					"pow_session_id": row["pow_session_id"],
-					"remarks": row["remarks"],
-					"items": [],
-				}
-
-			# Get stock UOM and conversion factor for the item
-			stock_uom = frappe.db.get_value("Item", row["item_code"], "stock_uom") or row["uom"]
-
-			# Get conversion factor using the same logic as transfer send
-			conversion_result = get_uom_conversion_factor(row["item_code"], row["uom"], stock_uom)
-			conversion_factor = conversion_result.get("conversion_factor", 1.0)
-
-			# Get UOM information for display formatting
-			uom_must_be_whole_number = frappe.db.get_value("UOM", row["uom"], "must_be_whole_number") or False
-			stock_uom_must_be_whole_number = (
-				frappe.db.get_value("UOM", stock_uom, "must_be_whole_number") or False
-			)
-
-			grouped_data[stock_entry]["items"].append(
-				{
-					"ste_detail": row["ste_detail"],
-					"item_code": row["item_code"],
-					"item_name": row["item_name"],
-					"qty": row["qty"],
-					"uom": row["uom"],
-					"stock_uom": stock_uom,
-					"conversion_factor": conversion_factor,
-					"uom_must_be_whole_number": uom_must_be_whole_number,
-					"stock_uom_must_be_whole_number": stock_uom_must_be_whole_number,
-					"transferred_qty": row["transferred_qty"],
-					"remaining_qty": row["qty"] - row["transferred_qty"],
-					"has_batch_no": row.get("has_batch_no", 0),
-					"has_serial_no": row.get("has_serial_no", 0),
-					"serial_and_batch_bundle": row.get("serial_and_batch_bundle"),
-					"batch_no": row.get("batch_no"),
-				}
-			)
-
-		# Add completion status and progress information
-		for transfer in grouped_data.values():
-			total_items = len(transfer["items"])
-			completed_items = sum(1 for item in transfer["items"] if item["remaining_qty"] == 0)
-			transfer["completion_percentage"] = (
-				(completed_items / total_items * 100) if total_items > 0 else 0
-			)
-			transfer["status"] = (
-				"Complete"
-				if completed_items == total_items
-				else "Partial"
-				if completed_items > 0
-				else "Pending"
-			)
-			transfer["completed_items"] = completed_items
-			transfer["total_items"] = total_items
-
-			# Check for open concerns for this stock entry
-			open_concerns = frappe.get_all(
-				"POW Stock Concern",
-				filters={
-					"source_document_type": "Stock Entry",
-					"source_document": transfer["stock_entry"],
-					"status": "Open",
-					"docstatus": 1,
-				},
-				fields=["name", "concern_description", "priority", "reported_by", "reported_date"],
-			)
-
-			transfer["has_open_concerns"] = len(open_concerns) > 0
-			transfer["open_concerns"] = open_concerns
-			transfer["concern_count"] = len(open_concerns)
-
-		# Debug logging for grouped data
-		frappe.logger().info(f"Returning {len(grouped_data)} grouped transfers")
-		for stock_entry, transfer_data in list(grouped_data.items())[:2]:  # Log first 2 transfers
-			frappe.logger().info(f"Transfer {stock_entry}: remarks={transfer_data.get('remarks')!r}")
-
-		return list(grouped_data.values())
-
-	except Exception as e:
-		frappe.logger().error(f"Error in get_transfer_receive_data: {e!s}")
-		import traceback
-
-		frappe.logger().error(f"Traceback: {traceback.format_exc()}")
-		frappe.throw(f"Error getting transfer receive data: {e!s}")
+	return list(groups.values())
 
 
 @frappe.whitelist()
 def receive_transfer_stock_entry(
-	stock_entry_name, items_data, company, session_name=None, pow_profile=None, batch_serial_data=None
+	stock_entry_name,
+	items_data,
+	company,
+	session_name=None,
+	pow_profile=None,
+	batch_serial_data=None,
+	request_id=None,
 ):
-	"""Create stock entry for receiving transfer (in-transit -> destination).
+	"""Receive a transfer: from the transit warehouse into the destination of the shipment.
+
+	Works whether the transit switch is on or off, so that stock already on the way can
+	always be received.
 
 	Args:
 	    stock_entry_name: outbound transit Stock Entry name.
-	    items_data: JSON list of ``{item_code, qty, ste_detail}``.
-	    company: company name.
+	    items_data: JSON list of ``{item_code, qty, ste_detail}``, qty in the unit of the row.
+	    company: ignored, the shipment's company is used.
 	    session_name: optional POW Session reference.
-	    pow_profile: POW Profile name (required from the POW dashboard).
-	                 The server asserts the user is on the profile and that
-	                 the SE destination warehouse falls within the profile's
-	                 **target** scope.  If omitted, the check is skipped
-	                 (desk / API callers that do not use POW profiles).
+	    pow_profile: POW Profile name; the destination must be one of its own warehouses.
+	    request_id: id of the screen, a repeat returns the first receipt.
 	"""
+	from warehousesuite.utils.pow_requests import run_once
+
+	return run_once(
+		request_id,
+		lambda: _receive_transfer(
+			stock_entry_name,
+			items_data,
+			session_name=session_name,
+			pow_profile=pow_profile,
+			batch_serial_data=batch_serial_data,
+		),
+	)
+
+
+def _receive_transfer(
+	stock_entry_name, items_data, session_name=None, pow_profile=None, batch_serial_data=None
+):
+	from erpnext.stock.doctype.stock_entry.stock_entry import make_stock_in_entry
+
+	from warehousesuite.services.pow_batch_serial_service import group_batch_serial_entries
+	from warehousesuite.utils.pow_requests import lock_document
+	from warehousesuite.utils.pow_transit import get_pending_rows
+	from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
+
+	already_received = {
+		"status": "error",
+		"error_type": "already_received",
+		"message": _("All items have already been received for this transfer."),
+	}
 	try:
-		from erpnext.stock.doctype.stock_entry.stock_entry import make_stock_in_entry
-
-		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
-
 		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="material_transfer")
+		items_data = frappe.parse_json(items_data) or []
+		picks = (frappe.parse_json(batch_serial_data) if batch_serial_data else None) or {}
 
-		items_data = frappe.parse_json(items_data)
-		batch_serial_map = frappe.parse_json(batch_serial_data) if batch_serial_data else {}
-
-		original_se = frappe.get_doc("Stock Entry", stock_entry_name)
-
-		dest_wh = getattr(original_se, "custom_for_which_warehouse_to_transfer", None)
+		lock_document("Stock Entry", stock_entry_name)
+		dest_wh = frappe.db.get_value(
+			"Stock Entry", stock_entry_name, "custom_for_which_warehouse_to_transfer"
+		)
 		if not dest_wh:
 			frappe.throw(
 				_("This transfer has no destination warehouse set. Cannot verify permissions."),
 				frappe.PermissionError,
 			)
-		if not allowed or dest_wh not in allowed:
+		if dest_wh not in (allowed or []):
 			frappe.throw(
 				_("You are not allowed to receive at warehouse {0} under this profile.").format(dest_wh),
 				frappe.PermissionError,
 			)
 
-		items_to_receive = {}
+		pending = {r.name: r for r in get_pending_rows(stock_entry_name) if r.remaining_qty > 0}
+		wanted = {}
 		for item in items_data:
-			if item.get("qty", 0) > 0:
-				for se_item in original_se.items:
-					if se_item.item_code == item["item_code"]:
-						ste_detail = item.get("ste_detail", se_item.name)
-						if ste_detail == se_item.name:
-							pending = flt(se_item.qty) - flt(se_item.transferred_qty)
-							if pending <= 0:
-								continue
-							items_to_receive[ste_detail] = {
-								"qty": min(float(item["qty"]), pending),
-								"item_code": item["item_code"],
-								"original_qty": se_item.qty,
-								"transferred_qty": se_item.transferred_qty or 0,
-							}
-							break
-
-		if not items_to_receive:
-			return {
-				"status": "error",
-				"error_type": "already_received",
-				"message": "All items have already been received for this transfer.",
-			}
+			qty = flt(item.get("qty"))
+			if qty <= 0:
+				continue
+			ste_detail = item.get("ste_detail") or next(
+				(r.name for r in pending.values() if r.item_code == item.get("item_code")), None
+			)
+			row = pending.get(ste_detail)
+			if row and row.item_code == item.get("item_code"):
+				wanted[ste_detail] = min(flt(wanted.get(ste_detail)) + qty, row.remaining_qty)
+		if not wanted:
+			return already_received
 
 		new_se = make_stock_in_entry(stock_entry_name)
-
-		items_to_remove = []
-		for item in new_se.items:
-			if item.ste_detail in items_to_receive:
-				item.qty = items_to_receive[item.ste_detail]["qty"]
-				item.transfer_qty = item.qty * item.conversion_factor
-			else:
-				items_to_remove.append(item)
-
-		for item in items_to_remove:
-			new_se.items.remove(item)
-
+		new_se.set("items", [d for d in new_se.items if d.ste_detail in wanted])
 		if not new_se.items:
-			return {
-				"status": "error",
-				"error_type": "already_received",
-				"message": "All items have already been received for this transfer.",
-			}
+			return already_received
 
+		new_se.to_warehouse = dest_wh
 		if session_name:
 			new_se.custom_pow_session_id = session_name
+		for i, item in enumerate(new_se.items, start=1):
+			item.idx = i
+			item.qty = wanted[item.ste_detail]
+			item.transfer_qty = flt(item.qty * (flt(item.conversion_factor) or 1))
+			item.t_warehouse = dest_wh
+			entries = group_batch_serial_entries(picks.get(item.ste_detail))
+			if len(entries) > 1:
+				frappe.throw(
+					_("A shipment row holds one batch; {0} batches were given.").format(len(entries))
+				)
+			if entries:
+				item.batch_no = entries[0]["batch_no"] or item.batch_no
+				item.serial_no = entries[0]["serial_no"] or item.serial_no
+				item.use_serial_batch_fields = 1
 
-		dest_warehouse = getattr(original_se, "custom_for_which_warehouse_to_transfer", None)
-		if dest_warehouse:
-			new_se.to_warehouse = dest_warehouse
-			for item in new_se.items:
-				if item.s_warehouse != dest_warehouse:
-					item.t_warehouse = dest_warehouse
-
-		# Validate and submit with transaction handling
-		try:
-			# Start a new transaction
-			frappe.db.begin()
-
-			# Set batch_no + use_serial_batch_fields on receive items
-			if batch_serial_map:
-				for item in new_se.items:
-					ste_detail_key = item.ste_detail
-					if ste_detail_key and ste_detail_key in batch_serial_map:
-						entries = batch_serial_map[ste_detail_key]
-						if entries and len(entries) > 0:
-							first_entry = entries[0]
-							if first_entry.get("batch_no"):
-								item.batch_no = first_entry["batch_no"]
-								item.use_serial_batch_fields = 1
-							if first_entry.get("serial_no"):
-								item.serial_no = first_entry["serial_no"]
-								item.use_serial_batch_fields = 1
-
-			# First try to insert without submitting to catch validation errors
-			new_se.insert(ignore_permissions=True)
-
-			# If insert succeeds, try to submit
-			try:
-				new_se.submit()
-
-				# If both succeed, commit the transaction
-				frappe.db.commit()
-
-				frappe.logger().info(f"Transfer receive completed: {new_se.name}")
-
-				return {
-					"status": "success",
-					"stock_entry": new_se.name,
-					"message": f"Transfer received: {new_se.name}",
-				}
-
-			except Exception as submit_error:
-				# If submit fails, rollback and raise the error
-				frappe.db.rollback()
-				raise submit_error
-
-		except frappe.ValidationError as e:
-			# Handle validation errors from ERPNext
-			error_msg = str(e)
-			frappe.logger().warning(f"Validation error in transfer receive: {error_msg}")
-			frappe.db.rollback()
-
-			# Extract meaningful error messages
-			if "exceeds pending quantity" in error_msg.lower():
-				return {"status": "error", "error_type": "exceeds_pending", "message": error_msg}
-			elif "insufficient stock" in error_msg.lower():
-				return {"status": "error", "error_type": "insufficient_stock", "message": error_msg}
-			elif "negative stock" in error_msg.lower():
-				return {"status": "error", "error_type": "negative_stock", "message": error_msg}
-			else:
-				return {"status": "error", "error_type": "validation_error", "message": error_msg}
-
-		except frappe.DuplicateEntryError as e:
-			frappe.logger().warning(f"Duplicate entry error in transfer receive: {e!s}")
-			frappe.db.rollback()
-			return {"status": "error", "error_type": "duplicate_entry", "message": str(e)}
-
-		except frappe.MandatoryError as e:
-			frappe.logger().warning(f"Mandatory field error in transfer receive: {e!s}")
-			frappe.db.rollback()
-			return {
-				"status": "error",
-				"error_type": "mandatory_error",
-				"message": f"Required field missing: {e!s}",
-			}
-
-		except Exception as e:
-			frappe.logger().error(f"Error in transfer receive submission: {e!s}")
-			frappe.db.rollback()
-			return {
-				"status": "error",
-				"error_type": "system_error",
-				"message": "An error occurred while submitting the transfer receive. Please try again.",
-			}
+		return _insert_and_submit_transfer(new_se, _("Transfer received: {0}"))
 
 	except frappe.PermissionError:
 		raise
-	except Exception as e:
-		frappe.logger().error(f"Error preparing transfer receive data: {e!s}")
+	except frappe.ValidationError as e:
+		return {"status": "error", "error_type": "validation_error", "message": str(e)}
+	except Exception:
+		frappe.log_error(title="POW receive could not be prepared")
 		return {
 			"status": "error",
 			"error_type": "system_error",
-			"message": "An error occurred while preparing the transfer receive data. Please try again.",
+			"message": _("An error occurred while preparing the transfer receive data. Please try again."),
 		}
 
 
@@ -1260,11 +1053,11 @@ def create_pow_stock_count(warehouse, company, session_name=None, pow_profile=No
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		profile, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 		# Create new POW Stock Count
 		stock_count = frappe.new_doc("POW Stock Count")
-		stock_count.company = company
+		stock_count.company = profile.company
 		stock_count.warehouse = warehouse
 		stock_count.status = "Draft"
 
@@ -1336,7 +1129,7 @@ def get_warehouse_items_for_stock_count(warehouse, pow_profile=None):
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		profile, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		# Get items with stock in the warehouse, including batch/serial flags
@@ -1402,13 +1195,13 @@ def create_pow_stock_count_with_items(warehouse, company, session_name, items_da
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		profile, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 		items_data = frappe.parse_json(items_data)
 
 		# Create new POW Stock Count
 		stock_count = frappe.new_doc("POW Stock Count")
-		stock_count.company = company
+		stock_count.company = profile.company
 		stock_count.warehouse = warehouse
 		stock_count.status = "Draft"
 
@@ -1456,7 +1249,7 @@ def create_pow_stock_count_with_items(warehouse, company, session_name, items_da
 
 @frappe.whitelist()
 def check_existing_draft_stock_count(warehouse, session_name, pow_profile=None):
-	"""Check if there's an existing draft stock count for this warehouse and session"""
+	"""Tell whether this user has an unfinished stock count for this warehouse."""
 	try:
 		if pow_profile:
 			from warehousesuite.utils.pow_warehouse_scope import (
@@ -1468,28 +1261,42 @@ def check_existing_draft_stock_count(warehouse, session_name, pow_profile=None):
 			assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 		elif not frappe.has_permission("POW Stock Count", "read"):
 			frappe.throw(_("Not permitted"), frappe.PermissionError)
-		existing_draft = frappe.get_all(
-			"POW Stock Count",
-			filters={
-				"warehouse": warehouse,
-				"pow_session_id": session_name,
-				"status": "Draft",
-				"docstatus": 0,  # Only look for unsaved/draft documents
-			},
-			fields=["name", "warehouse", "creation"],
-			limit=1,
-		)
 
-		return {
-			"has_draft": len(existing_draft) > 0,
-			"draft_info": existing_draft[0] if existing_draft else None,
-		}
+		draft = _get_own_draft(warehouse, session_name)
+		return {"has_draft": bool(draft), "draft_info": draft}
 
 	except frappe.PermissionError:
 		raise
 	except Exception as e:
 		frappe.logger().error(f"Error in check_existing_draft_stock_count: {e!s}")
 		return {"has_draft": False, "draft_info": None}
+
+
+def _get_own_draft(warehouse, session_name=None):
+	"""The user's own draft count. Never a colleague's: a draft found here is overwritten or deleted.
+
+	The app has no sessions, so a blank session matches drafts saved with none.
+	"""
+	drafts = frappe.get_all(
+		"POW Stock Count",
+		filters={
+			"warehouse": warehouse,
+			"owner": frappe.session.user,
+			"pow_session_id": session_name or ["is", "not set"],
+			"status": "Draft",
+			"docstatus": 0,
+		},
+		fields=["name", "warehouse", "creation"],
+		order_by="creation desc",
+		limit=1,
+	)
+	return drafts[0] if drafts else None
+
+
+def _delete_own_draft(draft):
+	"""Remove the draft once its count is submitted, so a failed submit does not lose the work."""
+	if draft:
+		frappe.delete_doc("POW Stock Count", draft.name, force=True, ignore_permissions=True)
 
 
 @frappe.whitelist()
@@ -1501,22 +1308,22 @@ def save_pow_stock_count_draft(warehouse, company, session_name, items_data, pow
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		profile, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		items_data = frappe.parse_json(items_data)
 
 		# Check for existing draft
-		existing_check = check_existing_draft_stock_count(warehouse, session_name)
-		if existing_check["has_draft"]:
+		existing_draft = _get_own_draft(warehouse, session_name)
+		if existing_draft:
 			# Update existing draft
-			stock_count = frappe.get_doc("POW Stock Count", existing_check["draft_info"]["name"])
+			stock_count = frappe.get_doc("POW Stock Count", existing_draft.name)
 			# Clear existing items
 			stock_count.items = []
 		else:
 			# Create new draft
 			stock_count = frappe.new_doc("POW Stock Count")
-			stock_count.company = company
+			stock_count.company = profile.company
 			stock_count.warehouse = warehouse
 			stock_count.status = "Draft"
 
@@ -1559,31 +1366,35 @@ def save_pow_stock_count_draft(warehouse, company, session_name, items_data, pow
 
 
 @frappe.whitelist()
-def create_and_submit_pow_stock_count(warehouse, company, session_name, items_data, pow_profile=None):
+def create_and_submit_pow_stock_count(
+	warehouse, company, session_name, items_data, pow_profile=None, request_id=None
+):
 	"""Create and submit a new POW Stock Count with items"""
+	from warehousesuite.utils.pow_requests import run_once
+
+	return run_once(
+		request_id,
+		lambda: _create_and_submit_pow_stock_count(warehouse, session_name, items_data, pow_profile),
+	)
+
+
+def _create_and_submit_pow_stock_count(warehouse, session_name, items_data, pow_profile):
 	try:
 		from warehousesuite.utils.pow_warehouse_scope import (
 			assert_warehouses_in_scope,
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		profile, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
 		items_data = frappe.parse_json(items_data)
 
-		# Check for existing draft and delete it if exists
-		existing_check = check_existing_draft_stock_count(warehouse, session_name)
-		if existing_check["has_draft"]:
-			try:
-				frappe.delete_doc("POW Stock Count", existing_check["draft_info"]["name"], force=True)
-				frappe.db.commit()  # Ensure deletion is committed
-			except Exception as e:
-				frappe.logger().warning(f"Could not delete existing draft: {e!s}")
+		existing_draft = _get_own_draft(warehouse, session_name)
 
 		# Create new POW Stock Count
 		stock_count = frappe.new_doc("POW Stock Count")
-		stock_count.company = company
+		stock_count.company = profile.company
 		stock_count.warehouse = warehouse
 		stock_count.status = "Draft"  # Start as draft, will be updated on submit
 
@@ -1621,6 +1432,7 @@ def create_and_submit_pow_stock_count(warehouse, company, session_name, items_da
 		stock_count.flags.ignore_draft_validation = True  # Skip draft validation during creation
 		stock_count.insert()
 		stock_count.submit()  # This will trigger the on_submit method and set status to "Submitted"
+		_delete_own_draft(existing_draft)
 
 		# Refresh to get updated status and count_date from on_submit
 		stock_count.reload()
@@ -1645,29 +1457,33 @@ def create_and_submit_pow_stock_count(warehouse, company, session_name, items_da
 
 
 @frappe.whitelist()
-def create_stock_match_entry(warehouse, company, session_name, items_count, pow_profile=None):
+def create_stock_match_entry(
+	warehouse, company, session_name, items_count, pow_profile=None, request_id=None
+):
 	"""Create a POW Stock Count entry for when all quantities match (no differences)"""
+	from warehousesuite.utils.pow_requests import run_once
+
+	return run_once(
+		request_id,
+		lambda: _create_stock_match_entry(warehouse, session_name, items_count, pow_profile),
+	)
+
+
+def _create_stock_match_entry(warehouse, session_name, items_count, pow_profile):
 	try:
 		from warehousesuite.utils.pow_warehouse_scope import (
 			assert_warehouses_in_scope,
 			validate_pow_profile_access,
 		)
 
-		_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
+		profile, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="stock_count")
 		assert_warehouses_in_scope([warehouse], allowed, label="Warehouse")
 
-		# Check for existing draft and delete it if exists
-		existing_check = check_existing_draft_stock_count(warehouse, session_name)
-		if existing_check["has_draft"]:
-			try:
-				frappe.delete_doc("POW Stock Count", existing_check["draft_info"]["name"], force=True)
-				frappe.db.commit()  # Ensure deletion is committed
-			except Exception as e:
-				frappe.logger().warning(f"Could not delete existing draft: {e!s}")
+		existing_draft = _get_own_draft(warehouse, session_name)
 
 		# Create new POW Stock Count for stock match
 		stock_count = frappe.new_doc("POW Stock Count")
-		stock_count.company = company
+		stock_count.company = profile.company
 		stock_count.warehouse = warehouse
 		stock_count.status = "Submitted"  # Auto-submit since no differences
 		stock_count.count_date = frappe.utils.now_datetime()
@@ -1684,6 +1500,7 @@ def create_stock_match_entry(warehouse, company, session_name, items_count, pow_
 		stock_count.flags.ignore_draft_validation = True  # Skip draft validation during creation
 		stock_count.insert()
 		stock_count.submit()  # Submit immediately since submitted
+		_delete_own_draft(existing_draft)
 		stock_count.reload()
 		count_dt = stock_count.count_date
 		time_hint = format_datetime(count_dt) if count_dt else ""
@@ -1702,106 +1519,6 @@ def create_stock_match_entry(warehouse, company, session_name, items_count, pow_
 		raise
 	except Exception as e:
 		frappe.logger().error(f"Error in create_stock_match_entry: {e!s}")
-		return {"status": "error", "message": str(e)}
-
-
-@frappe.whitelist()
-def validate_transfer_receive_quantities(stock_entry_name, items_data):
-	"""Validate only UI-specific aspects of transfer receive"""
-	try:
-		items_data = frappe.parse_json(items_data)
-		validation_errors = []
-		item_totals = {}
-
-		if not items_data:
-			return {"status": "error", "message": "No items provided for validation"}
-
-		# Get the original stock entry
-		original_se = frappe.get_doc("Stock Entry", stock_entry_name)
-
-		# Only validate UI-specific requirements
-		for item_data in items_data:
-			item_code = item_data.get("item_code")
-			qty = item_data.get("qty", 0)
-			ste_detail = item_data.get("ste_detail")
-
-			# Basic data validation
-			if not item_code:
-				validation_errors.append("Item code is required")
-				continue
-
-			if not qty or qty <= 0:
-				validation_errors.append(f"Quantity must be greater than 0 for item {item_code}")
-				continue
-
-			# Find corresponding original item
-			original_item = None
-			for item in original_se.items:
-				if ste_detail and item.name == ste_detail:
-					original_item = item
-					break
-				elif not ste_detail and item.item_code == item_code:
-					original_item = item
-					break
-
-			if not original_item:
-				validation_errors.append(f"Item {item_code} not found in original transfer")
-				continue
-
-			total_sent_qty = original_item.qty
-			transferred_qty = original_item.transferred_qty or 0
-			remaining_qty = total_sent_qty - transferred_qty
-
-			if qty > remaining_qty:
-				validation_errors.append(
-					{
-						"item_code": item_code,
-						"item_name": original_item.item_name,
-						"requested_qty": qty,
-						"remaining_qty": remaining_qty,
-						"total_sent_qty": total_sent_qty,
-						"already_received_qty": transferred_qty,
-						"uom": original_item.uom,
-						"error_type": "exceeds_remaining",
-					}
-				)
-
-			if item_code not in item_totals:
-				item_totals[item_code] = {
-					"total_requested": 0,
-					"uom": original_item.uom,
-					"item_name": original_item.item_name,
-				}
-			item_totals[item_code]["total_requested"] += qty
-
-		from erpnext.stock.utils import get_stock_balance
-
-		in_transit_warehouse = original_se.to_warehouse
-
-		for item_code, item_info in item_totals.items():
-			actual_stock_qty = get_stock_balance(item_code, in_transit_warehouse) or 0
-
-			if item_info["total_requested"] > actual_stock_qty:
-				validation_errors.append(
-					{
-						"item_code": item_code,
-						"item_name": item_info["item_name"],
-						"requested_qty": item_info["total_requested"],
-						"available_stock": actual_stock_qty,
-						"uom": item_info["uom"],
-						"warehouse": in_transit_warehouse,
-						"error_type": "insufficient_stock",
-					}
-				)
-
-		return {
-			"status": "success",
-			"valid": len(validation_errors) == 0,
-			"errors": validation_errors,
-		}
-
-	except Exception as e:
-		frappe.logger().error(f"Error validating transfer receive quantities: {e!s}")
 		return {"status": "error", "message": str(e)}
 
 
@@ -1834,14 +1551,9 @@ def create_concerns_from_discrepancies(
 		if not validation_result.is_valid:
 			return create_api_response(validation_result)
 
-		# Get company with fallback
-		company = frappe.defaults.get_global_default("company")
-		if not company:
-			company = frappe.db.get_single_value("Global Defaults", "default_company")
-		if not company:
-			company = (
-				frappe.get_all("Company", limit=1, pluck="name")[0] if frappe.get_all("Company") else None
-			)
+		company = _p.company
+		if source_document_type == "Stock Entry" and source_document:
+			company = frappe.db.get_value("Stock Entry", source_document, "company") or company
 
 		# Create concern for the entire stock entry
 		concern = frappe.new_doc("POW Stock Concern")
@@ -1880,59 +1592,6 @@ def create_concerns_from_discrepancies(
 			"status": "error",
 			"message": "An error occurred while creating the concern. Please try again.",
 		}
-
-
-@frappe.whitelist()
-def test_pow_stock_concern_creation():
-	"""Test function to verify POW Stock Concern doctype is working (System Manager only)."""
-	if "System Manager" not in frappe.get_roles():
-		frappe.throw(_("Not permitted"), frappe.PermissionError)
-	try:
-		frappe.logger().info("Testing POW Stock Concern creation...")
-
-		# Get company
-		company = frappe.defaults.get_global_default("company")
-		if not company:
-			company = frappe.db.get_single_value("Global Defaults", "default_company")
-		if not company:
-			company = (
-				frappe.get_all("Company", limit=1, pluck="name")[0] if frappe.get_all("Company") else None
-			)
-
-		frappe.logger().info(f"Using company: {company}")
-
-		# Create a test concern
-		concern = frappe.new_doc("POW Stock Concern")
-		concern.company = company
-		concern.concern_type = "Quantity Mismatch"
-		concern.priority = "Medium"
-		concern.source_document_type = "Stock Entry"
-		concern.source_document = "TEST-STOCK-ENTRY-001"
-		concern.concern_description = "Test concern creation for stock entry level"
-		concern.receiver_notes = "Test receiver notes"
-
-		frappe.logger().info(f"Test concern data: {concern.as_dict()}")
-
-		# Validate, insert and submit
-		concern.validate()
-		concern.insert()
-		concern.submit()
-		frappe.db.commit()
-
-		frappe.logger().info(f"Test concern created successfully: {concern.name}")
-
-		# Clean up - delete the test concern
-		frappe.delete_doc("POW Stock Concern", concern.name)
-		frappe.db.commit()
-
-		return {
-			"status": "success",
-			"message": f"Test concern created and deleted successfully. Concern Name: {concern.name}",
-		}
-
-	except Exception as e:
-		frappe.logger().error(f"Error in test concern creation: {e!s}")
-		return {"status": "error", "message": str(e)}
 
 
 @frappe.whitelist()
@@ -2253,6 +1912,9 @@ def generate_label_zpl(
 	selected_company=None,
 ):
 	"""Generate ZPL code for item labels"""
+	from warehousesuite.utils.pow_warehouse_scope import assert_pow_or_desk_user
+
+	assert_pow_or_desk_user("Item")
 	try:
 		# Convert quantity to integer
 		quantity = int(quantity) if quantity else 1
@@ -2598,14 +2260,7 @@ def create_material_request(warehouse, delivery_date, items, session_name=None, 
 		if isinstance(items, str):
 			items = frappe.parse_json(items)
 
-		# Get company
-		company = frappe.defaults.get_global_default("company")
-		if not company:
-			company = frappe.db.get_single_value("Global Defaults", "default_company")
-		if not company:
-			company = (
-				frappe.get_all("Company", limit=1, pluck="name")[0] if frappe.get_all("Company") else None
-			)
+		company = _p.company
 
 		# Create Material Request
 		material_request = frappe.new_doc("Material Request")
@@ -2646,163 +2301,81 @@ def create_material_request(warehouse, delivery_date, items, session_name=None, 
 
 
 @frappe.whitelist()
-def debug_stock_entry_warehouses(stock_entry_name):
-	"""Debug function to check warehouse information in a stock entry (System Manager only)."""
-	if "System Manager" not in frappe.get_roles():
-		frappe.throw(_("Not permitted"), frappe.PermissionError)
-	try:
-		stock_entry = frappe.get_doc("Stock Entry", stock_entry_name)
-
-		debug_info = {
-			"stock_entry": stock_entry_name,
-			"stock_entry_type": stock_entry.stock_entry_type,
-			"from_warehouse": stock_entry.from_warehouse,
-			"to_warehouse": stock_entry.to_warehouse,
-			"add_to_transit": stock_entry.add_to_transit,
-			"custom_for_which_warehouse_to_transfer": getattr(
-				stock_entry, "custom_for_which_warehouse_to_transfer", "Not set"
-			),
-			"items": [],
-		}
-
-		for i, item in enumerate(stock_entry.items):
-			debug_info["items"].append(
-				{
-					"index": i,
-					"item_code": item.item_code,
-					"s_warehouse": item.s_warehouse,
-					"t_warehouse": item.t_warehouse,
-					"qty": item.qty,
-					"transferred_qty": item.transferred_qty,
-				}
-			)
-
-		return {"status": "success", "debug_info": debug_info}
-
-	except Exception as e:
-		return {"status": "error", "message": str(e)}
-
-
-@frappe.whitelist()
 def get_pending_sent_transfers(source_warehouse=None, warehouses=None, pow_profile=None):
-	"""Get pending sent transfers for one or more warehouses (Optimized).
+	"""Transfers sent from the profile's warehouses that are not fully received yet.
 
-	Args:
-	    source_warehouse: Single warehouse name (legacy).
-	    warehouses: JSON list of warehouse names. Takes precedence over
-	                ``source_warehouse`` when both are provided.
-	    pow_profile: POW Profile for warehouse scope validation.
+	``source_warehouse`` and ``warehouses`` are ignored: the profile decides the scope. They
+	are kept so that older clients do not break.
 	"""
-	try:
-		from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
+	from warehousesuite.utils.pow_transit import MAYBE_PENDING_SQL, add_pending_qty
+	from warehousesuite.utils.pow_warehouse_scope import validate_pow_profile_access
 
-		_p, wh_list = validate_pow_profile_access(pow_profile, scope="source")
-		if not wh_list:
-			return []
-
-		wh_list = [w.strip() for w in wh_list if w and isinstance(w, str) and w.strip()]
-		if not wh_list:
-			return []
-
-		rows = frappe.db.sql(
-			"""
-			SELECT
-				se.name,
-				se.posting_date,
-				se.to_warehouse,
-				se.owner,
-				se.remarks,
-				se.custom_pow_session_id AS pow_session_id,
-				se.custom_for_which_warehouse_to_transfer AS final_destination,
-				sei.item_code,
-				sei.item_name,
-				sei.qty,
-				IFNULL(sei.transferred_qty, 0) AS transferred_qty,
-				(sei.qty - IFNULL(sei.transferred_qty, 0)) AS remaining_qty,
-				sei.uom
-			FROM `tabStock Entry` se
-			INNER JOIN `tabStock Entry Detail` sei ON se.name = sei.parent
-			WHERE se.docstatus = 1
-				AND se.add_to_transit = 1
-				AND se.from_warehouse IN %s
-				AND sei.qty > IFNULL(sei.transferred_qty, 0)
-			ORDER BY se.posting_date DESC, se.creation DESC
-			""",
-			(tuple(wh_list),),
-			as_dict=True,
-		)
-
-		if not rows:
-			return []
-
-		transfers_map = {}
-		for r in rows:
-			se_name = r["name"]
-			if se_name not in transfers_map:
-				transfers_map[se_name] = {
-					"name": se_name,
-					"posting_date": r["posting_date"],
-					"to_warehouse": r["to_warehouse"],
-					"final_destination": r["final_destination"],
-					"owner": r["owner"],
-					"remarks": r["remarks"],
-					"pow_session_id": r["pow_session_id"],
-					"items": [],
-					"total_items": 0,
-					"pending_items": 0,
-				}
-
-			transfers_map[se_name]["items"].append(
-				{
-					"item_code": r["item_code"],
-					"item_name": r["item_name"],
-					"qty": r["qty"],
-					"transferred_qty": r["transferred_qty"],
-					"remaining_qty": r["remaining_qty"],
-					"uom": r["uom"],
-				}
-			)
-			transfers_map[se_name]["pending_items"] += 1
-			transfers_map[se_name]["total_items"] += 1
-
-		return list(transfers_map.values())
-
-	except frappe.PermissionError:
-		raise
-	except Exception as e:
-		frappe.logger().error(f"Error getting pending sent transfers: {e!s}")
-		import traceback
-
-		frappe.logger().error(f"Traceback: {traceback.format_exc()}")
+	_p, allowed = validate_pow_profile_access(pow_profile, scope="source")
+	if not allowed:
 		return []
 
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			se.name,
+			se.posting_date,
+			se.to_warehouse,
+			se.owner,
+			se.remarks,
+			se.custom_pow_session_id AS pow_session_id,
+			se.custom_for_which_warehouse_to_transfer AS final_destination,
+			sei.name AS ste_detail,
+			sei.item_code,
+			sei.item_name,
+			sei.qty,
+			sei.transfer_qty,
+			sei.conversion_factor,
+			sei.uom
+		FROM `tabStock Entry` se
+		INNER JOIN `tabStock Entry Detail` sei ON se.name = sei.parent
+		WHERE se.docstatus = 1
+			AND se.add_to_transit = 1
+			AND se.from_warehouse IN %s
+			AND {MAYBE_PENDING_SQL}
+		ORDER BY se.posting_date DESC, se.creation DESC, sei.idx
+		""",
+		(tuple(allowed),),
+		as_dict=True,
+	)
 
-@frappe.whitelist()
-def fix_stock_entry_warehouses(stock_entry_name):
-	"""Fix stock entry warehouse information if missing (System Manager only)."""
-	if "System Manager" not in frappe.get_roles():
-		frappe.throw(_("Not permitted"), frappe.PermissionError)
-	try:
-		stock_entry = frappe.get_doc("Stock Entry", stock_entry_name)
-
-		# Check if custom_for_which_warehouse_to_transfer is missing
-		if not getattr(stock_entry, "custom_for_which_warehouse_to_transfer", None):
-			# Set it to the original source warehouse as fallback
-			stock_entry.custom_for_which_warehouse_to_transfer = stock_entry.from_warehouse
-			stock_entry.save()
-
-			return {
-				"status": "success",
-				"message": f"Fixed missing destination warehouse for {stock_entry_name}. Set to: {stock_entry.from_warehouse}",
+	transfers = {}
+	for r in add_pending_qty(rows, name_field="ste_detail"):
+		if r.remaining_qty <= 0:
+			continue
+		transfer = transfers.setdefault(
+			r.name,
+			{
+				"name": r.name,
+				"posting_date": r.posting_date,
+				"to_warehouse": r.to_warehouse,
+				"final_destination": r.final_destination,
+				"owner": r.owner,
+				"remarks": r.remarks,
+				"pow_session_id": r.pow_session_id,
+				"items": [],
+				"total_items": 0,
+				"pending_items": 0,
+			},
+		)
+		transfer["items"].append(
+			{
+				"item_code": r.item_code,
+				"item_name": r.item_name,
+				"qty": r.qty,
+				"transferred_qty": r.transferred_qty,
+				"remaining_qty": r.remaining_qty,
+				"uom": r.uom,
 			}
-		else:
-			return {
-				"status": "success",
-				"message": f"Stock entry {stock_entry_name} already has proper warehouse configuration",
-			}
+		)
+		transfer["pending_items"] += 1
+		transfer["total_items"] += 1
 
-	except Exception as e:
-		return {"status": "error", "message": str(e)}
+	return list(transfers.values())
 
 
 @frappe.whitelist()
@@ -2873,25 +2446,33 @@ def get_warehouse_analytics(pow_profile=None):
 		as_dict=True,
 	)
 
-	pending_counts = frappe.db.sql(
-		"""
+	from warehousesuite.utils.pow_transit import MAYBE_PENDING_SQL, add_pending_qty
+
+	pending_rows = frappe.db.sql(
+		f"""
 		SELECT
+			se.name,
 			se.custom_for_which_warehouse_to_transfer AS warehouse,
-			COUNT(DISTINCT se.name) AS pending_count
+			sei.name AS ste_detail,
+			sei.qty,
+			sei.transfer_qty,
+			sei.conversion_factor
 		FROM `tabStock Entry` se
 		INNER JOIN `tabStock Entry Detail` sei ON se.name = sei.parent
 		WHERE se.add_to_transit = 1
 			AND se.docstatus = 1
-			AND (sei.qty > IFNULL(sei.transferred_qty, 0))
+			AND {MAYBE_PENDING_SQL}
 			AND (se.outgoing_stock_entry IS NULL OR se.outgoing_stock_entry = '')
-			AND se.custom_for_which_warehouse_to_transfer IS NOT NULL
 			AND se.custom_for_which_warehouse_to_transfer IN %s
-		GROUP BY se.custom_for_which_warehouse_to_transfer
-	""",
+		""",
 		(wh_tuple,),
 		as_dict=True,
 	)
-	pending_map = {r.warehouse: r.pending_count for r in pending_counts}
+	pending_names = {}
+	for r in add_pending_qty(pending_rows, name_field="ste_detail"):
+		if r.remaining_qty > 0:
+			pending_names.setdefault(r.warehouse, set()).add(r.name)
+	pending_map = {warehouse: len(names) for warehouse, names in pending_names.items()}
 
 	for row in transfer_stats:
 		row["pending_count"] = pending_map.get(row["warehouse"], 0)

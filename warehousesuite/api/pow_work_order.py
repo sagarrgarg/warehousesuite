@@ -24,6 +24,8 @@ from warehousesuite.services.pow_work_order_service import (
 	set_work_order_item_substitute,
 	transfer_materials_for_manufacture,
 )
+from warehousesuite.utils.pow_requests import run_once
+from warehousesuite.utils.pow_warehouse_scope import assert_pow_or_desk_user
 
 
 @frappe.whitelist()
@@ -82,6 +84,7 @@ def create_pow_work_order(
 	item_substitutions=None,
 	pow_profile=None,
 	remarks=None,
+	request_id=None,
 ):
 	"""Create and submit a new Work Order.
 
@@ -122,17 +125,20 @@ def create_pow_work_order(
 	if qty_val <= 0:
 		frappe.throw(_("qty must be greater than 0"))
 
-	return create_work_order(
-		production_item=production_item,
-		bom_no=bom_no,
-		qty=qty_val,
-		company=company,
-		fg_warehouse=fg_warehouse,
-		source_warehouse=source_warehouse or None,
-		wip_warehouse=wip_warehouse or None,
-		planned_start_date=planned_start_date or None,
-		item_substitutions=item_substitutions,
-		remarks=remarks or None,
+	return run_once(
+		request_id,
+		lambda: create_work_order(
+			production_item=production_item,
+			bom_no=bom_no,
+			qty=qty_val,
+			company=_p.company,
+			fg_warehouse=fg_warehouse,
+			source_warehouse=source_warehouse or None,
+			wip_warehouse=wip_warehouse or None,
+			planned_start_date=planned_start_date or None,
+			item_substitutions=item_substitutions,
+			remarks=remarks or None,
+		),
 	)
 
 
@@ -244,6 +250,7 @@ def get_manufacture_items(wo_name, qty):
 	Returns:
 	    dict with fg_item, raw_materials, scrap_items.
 	"""
+	assert_pow_or_desk_user("Work Order")
 	if not wo_name or not qty:
 		frappe.throw(_("wo_name and qty are required"))
 
@@ -261,6 +268,7 @@ def manufacture_wo(
 	pow_profile=None,
 	pow_fg_batch_no=None,
 	batch_serial_data=None,
+	request_id=None,
 ):
 	"""Create a Manufacture Stock Entry to produce finished goods.
 
@@ -322,13 +330,16 @@ def manufacture_wo(
 			frappe.parse_json(batch_serial_data) if isinstance(batch_serial_data, str) else batch_serial_data
 		)
 
-	return manufacture_work_order(
-		wo_name=wo_name,
-		qty=qty_val,
-		item_overrides=parsed_overrides,
-		item_substitutions=parsed_substitutions,
-		pow_fg_batch_no=pow_fg_batch_no or None,
-		batch_serial_data=parsed_batch_serial,
+	return run_once(
+		request_id,
+		lambda: manufacture_work_order(
+			wo_name=wo_name,
+			qty=qty_val,
+			item_overrides=parsed_overrides,
+			item_substitutions=parsed_substitutions,
+			pow_fg_batch_no=pow_fg_batch_no or None,
+			batch_serial_data=parsed_batch_serial,
+		),
 	)
 
 
@@ -344,6 +355,7 @@ def get_wo_material_shortfall(wo_name):
 	"""
 	if not wo_name:
 		frappe.throw(_("wo_name is required"))
+	assert_pow_or_desk_user("Work Order")
 	return get_material_shortfall(wo_name)
 
 
@@ -408,6 +420,7 @@ def get_item_alternatives(item_code):
 	"""
 	if not item_code:
 		frappe.throw(_("item_code is required"))
+	assert_pow_or_desk_user("Item")
 	return get_alternative_items(item_code)
 
 
@@ -424,6 +437,7 @@ def direct_manufacture_entry(
 	pow_profile=None,
 	pow_fg_batch_no=None,
 	batch_serial_data=None,
+	request_id=None,
 ):
 	"""Create a Manufacture Stock Entry directly from a BOM, bypassing Work Orders.
 
@@ -453,17 +467,20 @@ def direct_manufacture_entry(
 	_p, allowed = validate_pow_profile_access(pow_profile, scope="source", operation="manufacturing")
 	assert_warehouses_in_scope([fg_warehouse, source_warehouse], allowed, label="Warehouse")
 
-	return direct_manufacture(
-		item_code=item_code,
-		bom_no=bom_no,
-		qty=flt(qty),
-		company=company,
-		fg_warehouse=fg_warehouse,
-		source_warehouse=source_warehouse,
-		item_substitutions=item_substitutions,
-		item_overrides=item_overrides,
-		pow_fg_batch_no=pow_fg_batch_no or None,
-		batch_serial_data=batch_serial_data,
+	return run_once(
+		request_id,
+		lambda: direct_manufacture(
+			item_code=item_code,
+			bom_no=bom_no,
+			qty=flt(qty),
+			company=_p.company,
+			fg_warehouse=fg_warehouse,
+			source_warehouse=source_warehouse,
+			item_substitutions=item_substitutions,
+			item_overrides=item_overrides,
+			pow_fg_batch_no=pow_fg_batch_no or None,
+			batch_serial_data=batch_serial_data,
+		),
 	)
 
 

@@ -32,6 +32,8 @@ interface Concern {
 }
 
 interface SourceItem {
+  ste_detail: string
+  batch_no?: string | null
   item_code: string
   item_name: string
   qty: number
@@ -44,6 +46,8 @@ interface SourceItem {
 }
 
 interface RevertLine {
+  ste_detail: string
+  batch_no?: string | null
   item_code: string
   item_name: string
   max_qty: number
@@ -136,6 +140,8 @@ export default function StockConcernsModal({ open, onClose, powProfileName }: Pr
       const result = unwrap(res)
       if (result?.items) {
         setRevertLines(result.items.map((item: SourceItem) => ({
+          ste_detail: item.ste_detail,
+          batch_no: item.batch_no,
           item_code: item.item_code,
           item_name: item.item_name,
           max_qty: item.qty,
@@ -159,7 +165,7 @@ export default function StockConcernsModal({ open, onClose, powProfileName }: Pr
   const handleRevert = useCallback(async (concernName: string) => {
     const selectedItems = revertLines
       .filter(l => l.selected && l.qty > 0)
-      .map(l => ({ item_code: l.item_code, qty: l.qty, uom: l.uom }))
+      .map(l => ({ ste_detail: l.ste_detail, item_code: l.item_code, qty: l.qty, uom: l.uom }))
 
     if (selectedItems.length === 0) {
       toast.error('Select at least one item to revert')
@@ -394,7 +400,7 @@ export default function StockConcernsModal({ open, onClose, powProfileName }: Pr
                                       </div>
                                       <div className="divide-y divide-slate-100">
                                         {revertLines.map((line, idx) => (
-                                          <div key={line.item_code} className={`px-2 py-2 ${line.selected ? '' : 'opacity-50'}`}>
+                                          <div key={line.ste_detail} className={`px-2 py-2 ${line.selected ? '' : 'opacity-50'}`}>
                                             <div className="flex items-center gap-2">
                                               <input
                                                 type="checkbox"
@@ -407,7 +413,7 @@ export default function StockConcernsModal({ open, onClose, powProfileName }: Pr
                                                 className="w-4 h-4 rounded border-slate-300 accent-amber-600 shrink-0"
                                               />
                                               <div className="flex-1 min-w-0">
-                                                <p className="text-xs font-semibold text-slate-900 truncate">{line.item_code}</p>
+                                                <p className="text-xs font-semibold text-slate-900 truncate">{line.item_code}{line.batch_no ? ` · ${line.batch_no}` : ''}</p>
                                                 <p className="text-[9px] text-slate-500 truncate">{line.item_name}</p>
                                               </div>
                                               <div className="flex items-center gap-1 shrink-0">

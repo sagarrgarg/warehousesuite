@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo } from 'react'
 import { useFrappeGetCall, useFrappePostCall } from 'frappe-react-sdk'
 import { toast } from 'sonner'
 import { ArrowLeft, Loader2, Check, Factory, AlertTriangle, Package, RefreshCw } from 'lucide-react'
+import { useSaveOnce } from '@/hooks/useSaveOnce'
 import { API, unwrap, formatPowFetchError } from '@/lib/api'
 import { useCompany } from '@/hooks/useBoot'
 import ItemSearchInput from '@/components/shared/ItemSearchInput'
@@ -85,7 +86,7 @@ export default function CreateWorkOrderModal({ open, onClose, warehouses, powPro
   const { call: fetchBom } = useFrappePostCall(API.getBomDetails)
   const { call: fetchBomList } = useFrappePostCall(API.getBomsForItem)
   const { call: fetchDefaultWh } = useFrappePostCall(API.getMfgDefaultWarehouses)
-  const { call: submitWO } = useFrappePostCall(API.createWorkOrder)
+  const { call: submitWO } = useSaveOnce(API.createWorkOrder)
 
   /** FG and WIP must belong to the profile's own source warehouses. */
   const targetWhs = useMemo(

@@ -239,23 +239,28 @@ def get_source_entry_items(concern_name):
 	if concern.source_document_type != "Stock Entry" or not concern.source_document:
 		return []
 
+	from warehousesuite.utils.pow_transit import get_pending_rows
+
 	se = frappe.get_doc("Stock Entry", concern.source_document)
-	result = []
-	for item in se.items:
-		result.append(
-			{
-				"item_code": item.item_code,
-				"item_name": item.item_name,
-				"qty": item.qty,
-				"transfer_qty": item.transfer_qty,
-				"uom": item.uom,
-				"stock_uom": item.stock_uom,
-				"conversion_factor": item.conversion_factor,
-				"s_warehouse": item.s_warehouse,
-				"t_warehouse": item.t_warehouse,
-				"valuation_rate": item.valuation_rate or 0,
-			}
-		)
+	# Only what is still on the way can be sent back, in the unit of the row.
+	result = [
+		{
+			"ste_detail": row.name,
+			"item_code": row.item_code,
+			"item_name": row.item_name,
+			"batch_no": row.batch_no,
+			"qty": row.remaining_qty,
+			"transfer_qty": row.pending_stock_qty,
+			"uom": row.uom,
+			"stock_uom": row.stock_uom,
+			"conversion_factor": row.conversion_factor,
+			"s_warehouse": row.s_warehouse,
+			"t_warehouse": row.t_warehouse,
+			"valuation_rate": row.valuation_rate or 0,
+		}
+		for row in get_pending_rows(se.name)
+		if row.remaining_qty > 0
+	]
 
 	transit_wh = se.to_warehouse
 	source_wh = se.from_warehouse
@@ -280,12 +285,18 @@ def create_revert_transfer(concern_name, items, resolver_notes=None):
 
 	Args:
 		concern_name: POW Stock Concern name
-		items: JSON array of {item_code, qty, uom} — selected items to revert
+		items: JSON array of {ste_detail, item_code, qty, uom}, qty in the unit of the row.
+			Without ste_detail the quantity is spread over the rows of that item.
 		resolver_notes: optional notes
 
 	Returns:
 		dict with status, stock_entry name, concern status
 	"""
+	from warehousesuite.utils.pow_requests import lock_document
+	from warehousesuite.utils.pow_transit import get_pending_rows
+
+	# Locked, so that two people (or two taps) cannot both send the same stock back.
+	lock_document("POW Stock Concern", concern_name)
 	concern = frappe.get_doc("POW Stock Concern", concern_name)
 
 	if not concern.can_change_status():
@@ -303,20 +314,16 @@ def create_revert_transfer(concern_name, items, resolver_notes=None):
 	if not items:
 		return {"status": "error", "message": _("No items selected for revert")}
 
+	frappe.db.get_value("Stock Entry", concern.source_document, "name", for_update=True)
 	original_se = frappe.get_doc("Stock Entry", concern.source_document)
-	original_items_map = {row.item_code: row for row in original_se.items}
+	pending = [r for r in get_pending_rows(original_se.name) if r.remaining_qty > 0]
+	revert = _allocate_revert(items, pending)
+	if not revert:
+		return {"status": "error", "message": _("No valid items to revert")}
 
-	# Transit warehouse = where stock currently sits (original SE's to_warehouse)
-	# Source warehouse = where stock came from (send it back here)
-	# Try header-level first, fall back to first item row
-	transit_wh = original_se.to_warehouse
-	source_wh = original_se.from_warehouse
-
-	if (not transit_wh or not source_wh) and original_se.items:
-		first_item = original_se.items[0]
-		transit_wh = transit_wh or first_item.t_warehouse
-		source_wh = source_wh or first_item.s_warehouse
-
+	first = revert[0][0]
+	transit_wh = original_se.to_warehouse or first.t_warehouse
+	source_wh = original_se.from_warehouse or first.s_warehouse
 	if not transit_wh or not source_wh:
 		return {
 			"status": "error",
@@ -325,8 +332,7 @@ def create_revert_transfer(concern_name, items, resolver_notes=None):
 			),
 		}
 
-	# Create reverse Stock Entry — direct transfer, NOT through transit
-	# Link back to original outward SE so ERPNext updates transferred_qty
+	# Direct transfer, NOT through transit. Linked to the outward SE, so ERPNext counts it there.
 	se = frappe.new_doc("Stock Entry")
 	se.stock_entry_type = "Material Transfer"
 	se.company = original_se.company
@@ -339,63 +345,33 @@ def create_revert_transfer(concern_name, items, resolver_notes=None):
 	se.pow_stock_concern = concern_name
 	se.remarks = _("Revert transfer for concern {0}").format(concern_name)
 
-	all_reverted = True
-	for item_data in items:
-		item_code = item_data.get("item_code")
-		revert_qty = flt(item_data.get("qty", 0))
-		if revert_qty <= 0:
-			continue
+	for row, qty in revert:
+		cf = flt(row.conversion_factor) or 1.0
+		item = {
+			"item_code": row.item_code,
+			"item_name": row.item_name,
+			"qty": qty,
+			"transfer_qty": flt(qty * cf),
+			"uom": row.uom,
+			"stock_uom": row.stock_uom,
+			"conversion_factor": cf,
+			"s_warehouse": row.t_warehouse or transit_wh,
+			"t_warehouse": row.s_warehouse or source_wh,
+			"basic_rate": flt(row.valuation_rate),
+			"valuation_rate": flt(row.valuation_rate),
+			"allow_zero_valuation_rate": 1 if not row.valuation_rate else 0,
+			"against_stock_entry": original_se.name,
+			"ste_detail": row.name,
+		}
+		if row.batch_no or row.serial_no:
+			item.update(batch_no=row.batch_no, serial_no=row.serial_no, use_serial_batch_fields=1)
+		se.append("items", item)
 
-		original_row = original_items_map.get(item_code)
-		if not original_row:
-			frappe.throw(_("Item {0} not found in original Stock Entry").format(item_code))
+	se.insert(ignore_permissions=True)
+	se.submit()
 
-		if revert_qty < original_row.qty:
-			all_reverted = False
-
-		uom = item_data.get("uom") or original_row.uom
-		cf = flt(original_row.conversion_factor) or 1.0
-
-		se.append(
-			"items",
-			{
-				"item_code": item_code,
-				"item_name": original_row.item_name,
-				"description": original_row.description,
-				"qty": revert_qty,
-				"transfer_qty": flt(revert_qty * cf),
-				"uom": uom,
-				"stock_uom": original_row.stock_uom,
-				"conversion_factor": cf,
-				"s_warehouse": transit_wh,
-				"t_warehouse": source_wh,
-				"basic_rate": flt(original_row.valuation_rate),
-				"valuation_rate": flt(original_row.valuation_rate),
-				"allow_zero_valuation_rate": 1 if not original_row.valuation_rate else 0,
-				"against_stock_entry": original_se.name,
-				"ste_detail": original_row.name,
-			},
-		)
-
-	# Check if some items were not selected for revert (partial)
-	reverted_items = {i.get("item_code") for i in items if flt(i.get("qty", 0)) > 0}
-	if reverted_items != set(original_items_map.keys()):
-		all_reverted = False
-
-	if not se.items:
-		return {"status": "error", "message": _("No valid items to revert")}
-
-	frappe.db.begin()
-	try:
-		se.insert(ignore_permissions=True)
-		se.submit()
-		frappe.db.commit()
-	except Exception:
-		frappe.db.rollback()
-		raise
-
-	# Update concern
-	new_status = "Resolve Reverted" if all_reverted else "Resolve Partial"
+	left_over = sum(r.remaining_qty for r in pending) - sum(qty for _row, qty in revert)
+	new_status = "Resolve Reverted" if left_over < 0.0001 else "Resolve Partial"
 	update_fields = {
 		"status": new_status,
 		"pow_revert_stock_entry": se.name,
@@ -405,6 +381,7 @@ def create_revert_transfer(concern_name, items, resolver_notes=None):
 	if resolver_notes:
 		update_fields["resolver_notes"] = resolver_notes
 
+	# Same transaction as the transfer: a concern left Open could be reverted a second time.
 	frappe.db.set_value("POW Stock Concern", concern_name, update_fields, update_modified=False)
 	close_todo_assignment(concern_name)
 
@@ -416,6 +393,40 @@ def create_revert_transfer(concern_name, items, resolver_notes=None):
 			se.name, len(se.items), source_wh
 		),
 	}
+
+
+def _allocate_revert(items, pending):
+	"""Match the requested quantities to the shipment rows; refuse more than is still in transit.
+
+	Returns:
+		list of (shipment row, qty in the unit of the row)
+	"""
+	taken = {}
+	for data in items:
+		wanted = flt(data.get("qty"))
+		if wanted <= 0:
+			continue
+		rows = [
+			r
+			for r in pending
+			if r.item_code == data.get("item_code") and data.get("ste_detail") in (None, "", r.name)
+		]
+		if not data.get("ste_detail") and len({r.uom for r in rows}) > 1:
+			frappe.throw(
+				_("Item {0} was sent in different units. Refresh and choose the row.").format(
+					data.get("item_code")
+				)
+			)
+		for row in rows:
+			qty = min(wanted, flt(row.remaining_qty - taken.get(row.name, 0), 6))
+			if qty > 0:
+				taken[row.name] = flt(taken.get(row.name, 0) + qty, 6)
+				wanted = flt(wanted - qty, 6)
+		if wanted > 0.0001:
+			frappe.throw(
+				_("Item {0}: {1} more than what is still in transit.").format(data.get("item_code"), wanted)
+			)
+	return [(r, taken[r.name]) for r in pending if taken.get(r.name)]
 
 
 @frappe.whitelist()

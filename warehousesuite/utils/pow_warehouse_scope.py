@@ -37,6 +37,22 @@ def assert_user_on_pow_profile(pow_profile_name):
 	return profile
 
 
+def assert_pow_or_desk_user(doctype):
+	"""Let in people on an enabled POW Profile and those who may read ``doctype`` anyway.
+
+	For lookups that carry no profile. Without this any login, a customer's portal login
+	included, can call them.
+	"""
+	user = frappe.session.user
+	if user != "Guest":
+		if frappe.has_permission(doctype, "read"):
+			return
+		profiles = frappe.get_all("POW Profile User", filters={"user": user}, pluck="parent")
+		if profiles and frappe.db.exists("POW Profile", {"name": ["in", profiles], "disabled": 0}):
+			return
+	frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
 def _expand_profile_warehouses(pow_profile_name, include_target=False):
 	"""Return non-group warehouses for a POW Profile's source (and optionally target) roots."""
 	from warehousesuite.warehousesuite.page.pow_dashboard.pow_dashboard import (
