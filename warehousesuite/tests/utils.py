@@ -80,6 +80,10 @@ class WMSTestCase(FrappeTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		self._real_rollback(save_point="wms_test")
+		# A savepoint rollback leaves the settings of this test in the caches.
+		frappe.db.value_cache.clear()
+		for settings in ("GST Settings", "BNS Settings", "Buying Settings", "Selling Settings"):
+			frappe.clear_document_cache(settings, settings)
 		frappe.clear_document_cache("WMSuite Settings", "WMSuite Settings")
 		frappe.local.message_log = []
 

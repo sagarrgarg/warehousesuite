@@ -7,6 +7,7 @@ const CONCERN_BASE = 'warehousesuite.warehousesuite.doctype.pow_stock_concern.po
 const BATCH_BASE = 'warehousesuite.api.pow_batch_serial'
 const CONT_BASE = 'warehousesuite.api.pow_continuous_mfg'
 const DISPATCH_BASE = 'warehousesuite.api.pow_dispatch'
+const GRN_BASE = 'warehousesuite.api.pow_grn'
 
 export const API = {
 	getProfiles: `${BASE}.get_applicable_pow_profiles`,
@@ -75,6 +76,13 @@ export const API = {
 	getDispatchOrder: `${DISPATCH_BASE}.get_dispatch_order`,
 	getDispatchItems: `${DISPATCH_BASE}.get_dispatch_items`,
 	createDispatch: `${DISPATCH_BASE}.create_dispatch`,
+
+	// GRN
+	getGrnSuppliers: `${GRN_BASE}.get_grn_suppliers`,
+	getGrnSupplier: `${GRN_BASE}.get_grn_supplier`,
+	getGrnItems: `${GRN_BASE}.get_grn_items`,
+	matchBillLine: `${GRN_BASE}.match_bill_line`,
+	createGrn: `${GRN_BASE}.create_grn`,
 
 	// Sales Order pending delivery (POW profile gated)
 	getSOAnalytics: `${SO_REP_BASE}.get_so_analytics`,

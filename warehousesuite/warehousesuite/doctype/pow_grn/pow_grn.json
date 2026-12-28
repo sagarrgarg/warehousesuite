@@ -1,0 +1,246 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-29 06:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "purchase_receipt",
+  "supplier",
+  "supplier_name",
+  "no_po",
+  "not_matched",
+  "column_break_1",
+  "company",
+  "pow_profile",
+  "warehouse",
+  "vehicle_no",
+  "bill_section",
+  "bill_no",
+  "bill_date",
+  "bill_total",
+  "column_break_2",
+  "bill_file",
+  "eway_section",
+  "eway_required",
+  "by_hand",
+  "eway_no",
+  "column_break_3",
+  "eway_date",
+  "eway_file",
+  "lines_section",
+  "lines"
+ ],
+ "fields": [
+  {
+   "fieldname": "purchase_receipt",
+   "fieldtype": "Link",
+   "label": "Purchase Receipt",
+   "options": "Purchase Receipt",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "supplier_name",
+   "fieldtype": "Data",
+   "label": "Supplier Name",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "no_po",
+   "fieldtype": "Check",
+   "label": "No PO",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "default": "0",
+   "description": "Nothing on this receipt belongs to a Purchase Order.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "not_matched",
+   "fieldtype": "Int",
+   "label": "Lines Not Matched",
+   "in_list_view": 1,
+   "description": "Lines whose item is not known yet. Choose our item below, or leave the line out.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pow_profile",
+   "fieldtype": "Link",
+   "label": "POW Profile",
+   "options": "POW Profile",
+   "read_only": 1
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "label": "Warehouse",
+   "options": "Warehouse",
+   "read_only": 1
+  },
+  {
+   "fieldname": "vehicle_no",
+   "fieldtype": "Data",
+   "label": "Vehicle No",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bill_section",
+   "fieldtype": "Section Break",
+   "label": "Supplier Bill"
+  },
+  {
+   "fieldname": "bill_no",
+   "fieldtype": "Data",
+   "label": "Bill No",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "bill_date",
+   "fieldtype": "Date",
+   "label": "Bill Date"
+  },
+  {
+   "fieldname": "bill_total",
+   "fieldtype": "Currency",
+   "label": "Bill Total Including GST",
+   "options": "Company:company:default_currency"
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "bill_file",
+   "fieldtype": "Attach",
+   "label": "Bill"
+  },
+  {
+   "fieldname": "eway_section",
+   "fieldtype": "Section Break",
+   "label": "E-way Bill"
+  },
+  {
+   "fieldname": "eway_required",
+   "fieldtype": "Check",
+   "label": "Compulsory",
+   "default": "0",
+   "description": "Stock items and a value, with GST, at or above the limit in GST Settings.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "by_hand",
+   "fieldtype": "Check",
+   "label": "Came by Hand or Cart",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "eway_no",
+   "fieldtype": "Data",
+   "label": "E-way Bill No"
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "eway_date",
+   "fieldtype": "Date",
+   "label": "E-way Bill Date"
+  },
+  {
+   "fieldname": "eway_file",
+   "fieldtype": "Attach",
+   "label": "E-way Bill"
+  },
+  {
+   "fieldname": "lines_section",
+   "fieldtype": "Section Break",
+   "label": "Lines"
+  },
+  {
+   "fieldname": "lines",
+   "fieldtype": "Table",
+   "label": "Lines",
+   "options": "POW GRN Line"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-29 06:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Warehousesuite",
+ "name": "POW GRN",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Purchase Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "autoname": "format:GRN-{YYYY}-{#####}",
+ "in_create": 1,
+ "title_field": "supplier_name",
+ "description": "What the warehouse received, with the supplier's bill. Written by the GRN screen of WarehouseSuite; accounts matches unknown items here."
+}

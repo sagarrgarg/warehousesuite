@@ -208,6 +208,7 @@ def get_pow_profile_warehouses(pow_profile):
 def get_pow_profile_operations(pow_profile):
 	"""Get allowed operations from POW profile"""
 	from warehousesuite.services.pow_dispatch_service import is_ready as dispatch_is_ready
+	from warehousesuite.services.pow_grn_service import is_ready as grn_is_ready
 	from warehousesuite.utils.pow_warehouse_scope import assert_user_on_pow_profile
 
 	profile = assert_user_on_pow_profile(pow_profile)
@@ -238,7 +239,7 @@ def get_pow_profile_operations(pow_profile):
 		"manufacturing": bool(profile.manufacturing),
 		"continuous_manufacturing": bool(getattr(profile, "continuous_manufacturing", 0)),
 		"purchase_request": bool(getattr(profile, "purchase_request", 0)),
-		"purchase_receipt": bool(profile.purchase_receipt),
+		"purchase_receipt": bool(profile.purchase_receipt) and grn_is_ready(),
 		"repack": bool(profile.repack),
 		"delivery_note": bool(profile.delivery_note) and dispatch_is_ready(),
 		"stock_count": bool(profile.stock_count),

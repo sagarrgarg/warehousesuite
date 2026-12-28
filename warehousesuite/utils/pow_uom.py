@@ -12,10 +12,8 @@ def get_conversion_factor(item_code, uom, known=None):
 	    known: optional {uom: factor}, e.g. from the source document's own row, which wins.
 	"""
 	stock_uom = frappe.get_cached_value("Item", item_code, "stock_uom")
-	if not uom or uom == stock_uom:
-		return 1.0
-
-	factor = flt((known or {}).get(uom)) or _from_item(item_code, uom)
+	factor = flt((known or {}).get(uom)) if uom and uom != stock_uom else 0
+	factor = factor or find_conversion_factor(item_code, uom)
 	if not factor:
 		frappe.throw(
 			_("Item {0} has no conversion from {1} to {2}. Add it on the item, or use {2}.").format(
@@ -23,6 +21,13 @@ def get_conversion_factor(item_code, uom, known=None):
 			)
 		)
 	return factor
+
+
+def find_conversion_factor(item_code, uom):
+	"""Like ``get_conversion_factor``, but 0 for a unit the item does not have."""
+	if not uom or uom == frappe.get_cached_value("Item", item_code, "stock_uom"):
+		return 1.0
+	return _from_item(item_code, uom)
 
 
 def _from_item(item_code, uom):

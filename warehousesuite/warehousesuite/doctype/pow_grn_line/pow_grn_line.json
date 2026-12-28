@@ -1,0 +1,182 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-29 06:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "kind",
+  "bill_name",
+  "item_code",
+  "item_name",
+  "uom",
+  "bill_factor",
+  "left_out",
+  "column_break_1",
+  "pending_qty",
+  "received_qty",
+  "damaged_qty",
+  "purchase_order",
+  "matched_by",
+  "bill_section",
+  "bill_part_no",
+  "bill_qty",
+  "bill_uom",
+  "column_break_2",
+  "bill_rate",
+  "bill_hsn",
+  "po_detail"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "As ordered\nShort\nMore\nNot on order\nNot matched",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "bill_name",
+   "fieldtype": "Data",
+   "label": "Name on the Bill",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Our Item",
+   "options": "Item",
+   "in_list_view": 1,
+   "read_only_depends_on": "eval:doc.kind!='Not matched'"
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "Our Unit",
+   "options": "UOM",
+   "in_list_view": 1,
+   "read_only_depends_on": "eval:doc.kind!='Not matched'"
+  },
+  {
+   "fieldname": "bill_factor",
+   "fieldtype": "Float",
+   "label": "Our Units in One Unit of the Bill",
+   "default": "1",
+   "read_only_depends_on": "eval:doc.kind!='Not matched'"
+  },
+  {
+   "fieldname": "left_out",
+   "fieldtype": "Check",
+   "label": "Leave Out",
+   "default": "0",
+   "read_only_depends_on": "eval:doc.kind!='Not matched'",
+   "description": "Not taken into the Purchase Receipt."
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "pending_qty",
+   "fieldtype": "Float",
+   "label": "Pending Quantity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "received_qty",
+   "fieldtype": "Float",
+   "label": "Received Quantity",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "damaged_qty",
+   "fieldtype": "Float",
+   "label": "Damaged Quantity",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "purchase_order",
+   "fieldtype": "Link",
+   "label": "Purchase Order",
+   "options": "Purchase Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "matched_by",
+   "fieldtype": "Data",
+   "label": "Matched By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bill_section",
+   "fieldtype": "Section Break",
+   "label": "On the Bill"
+  },
+  {
+   "fieldname": "bill_part_no",
+   "fieldtype": "Data",
+   "label": "Part No or Barcode",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bill_qty",
+   "fieldtype": "Float",
+   "label": "Quantity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bill_uom",
+   "fieldtype": "Data",
+   "label": "Unit",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "bill_rate",
+   "fieldtype": "Currency",
+   "label": "Rate",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bill_hsn",
+   "fieldtype": "Data",
+   "label": "HSN",
+   "read_only": 1
+  },
+  {
+   "fieldname": "po_detail",
+   "fieldtype": "Data",
+   "label": "Purchase Order Item",
+   "hidden": 1,
+   "search_index": 1,
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-29 06:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Warehousesuite",
+ "name": "POW GRN Line",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1
+}

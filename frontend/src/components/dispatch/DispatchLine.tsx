@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { Replace } from 'lucide-react'
-import type { PickedItem } from './ItemPickerSheet'
+import type { PickedItem } from '@/components/shared/ItemPickerSheet'
 
 export interface OrderLine {
 	so_detail: string

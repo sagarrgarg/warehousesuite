@@ -28,6 +28,7 @@ import ConsumeMaterialDialog from '@/components/manufacturing/ConsumeMaterialDia
 import FinishManufactureDialog from '@/components/manufacturing/FinishManufactureDialog'
 import PurchaseRequestsModal from '@/components/purchase-request/PurchaseRequestsModal'
 import SalesOrderPendingReportModal from '@/components/reports/SalesOrderPendingReportModal'
+import GrnModal from '@/components/grn/GrnModal'
 import DispatchModal from '@/components/dispatch/DispatchModal'
 import BarcodeGenModal from '@/components/barcode-generation/BarcodeGenModal'
 import { Warehouse, ArrowLeftRight, Hammer, ArrowDownToLine, Sun, Moon, Filter, X, BarChart3, Truck } from 'lucide-react'
@@ -48,7 +49,7 @@ function useLiveClock() {
   return now
 }
 
-type ModalType = 'transfer-send' | 'stock-count' | 'item-inquiry' | 'purchase-requests' | 'so-pending-report' | 'stock-concerns' | 'barcode-gen' | 'dispatch' | null
+type ModalType = 'transfer-send' | 'stock-count' | 'item-inquiry' | 'purchase-requests' | 'so-pending-report' | 'stock-concerns' | 'barcode-gen' | 'dispatch' | 'grn' | null
 type MobileTab = 'work-orders' | 'requests' | 'incoming'
 
 export default function Dashboard() {
@@ -323,7 +324,7 @@ export default function Dashboard() {
 
   const handleAction = (action: string) => {
     switch (action) {
-      case 'transfer-send': case 'stock-count': case 'item-inquiry': case 'purchase-requests': case 'so-pending-report': case 'stock-concerns': case 'barcode-gen': case 'dispatch':
+      case 'transfer-send': case 'stock-count': case 'item-inquiry': case 'purchase-requests': case 'so-pending-report': case 'stock-concerns': case 'barcode-gen': case 'dispatch': case 'grn':
         setActiveModal(action as ModalType)
         break
       case 'direct-manufacture':
@@ -671,6 +672,9 @@ export default function Dashboard() {
       )}
       {activeModal === 'dispatch' && selectedProfileName && (
         <DispatchModal onClose={closeModal} powProfileName={selectedProfileName} />
+      )}
+      {activeModal === 'grn' && warehouses && selectedProfileName && (
+        <GrnModal onClose={closeModal} powProfileName={selectedProfileName} warehouses={warehouses} />
       )}
       {activeModal === 'stock-count' && warehouses && selectedProfile && (
         <StockCountModal open onClose={closeModal} warehouses={warehouses} powProfileName={selectedProfileName} />

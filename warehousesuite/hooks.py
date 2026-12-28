@@ -68,6 +68,7 @@ doctype_js = {
 	"Stock Entry": "public/js/stock_entry.js",
 	"Work Order": "public/js/work_order.js",
 	"Delivery Note": "public/js/delivery_note.js",
+	"Purchase Receipt": "public/js/purchase_receipt.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
@@ -185,6 +186,13 @@ doc_events = {
 		"before_cancel": "warehousesuite.warehousesuite.overrides.dispatch_events.before_cancel",
 		"on_cancel": "warehousesuite.warehousesuite.overrides.dispatch_events.delivery_note_on_cancel",
 		"on_trash": "warehousesuite.warehousesuite.overrides.dispatch_events.delivery_note_on_trash",
+	},
+	"Purchase Receipt": {
+		"after_insert": "warehousesuite.warehousesuite.overrides.grn_events.purchase_receipt_after_insert",
+		"before_submit": "warehousesuite.warehousesuite.overrides.grn_events.purchase_receipt_before_submit",
+		"on_submit": "warehousesuite.warehousesuite.overrides.grn_events.purchase_receipt_on_submit",
+		"on_cancel": "warehousesuite.warehousesuite.overrides.grn_events.purchase_receipt_on_cancel",
+		"on_trash": "warehousesuite.warehousesuite.overrides.grn_events.purchase_receipt_on_trash",
 	},
 	"Sales Invoice": {
 		"on_submit": "warehousesuite.warehousesuite.overrides.dispatch_events.sales_invoice_on_submit",

@@ -87,13 +87,13 @@ const ACTIONS: ActionDef[] = [
     reactView: true,
   },
   {
-    id: 'purchase-receipt',
-    label: 'PR',
+    id: 'grn',
+    label: 'GRN',
     icon: <PackagePlus className="w-4 h-4" />,
     color: 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-800 dark:hover:bg-emerald-700',
     textClass: 'text-white',
     operationKey: 'purchase_receipt',
-    reactView: false,
+    reactView: true,
   },
   {
     id: 'dispatch',

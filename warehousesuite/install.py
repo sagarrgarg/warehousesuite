@@ -90,6 +90,18 @@ def setup_custom_fields():
 				"module": "Warehousesuite",
 			},
 		],
+		"Purchase Receipt Item": [
+			{
+				"fieldname": "pow_grn_line",
+				"label": "GRN Line",
+				"fieldtype": "Data",
+				"insert_after": "item_name",
+				"read_only": 1,
+				"hidden": 1,
+				"print_hide": 1,
+				"module": "Warehousesuite",
+			},
+		],
 	}
 	create_custom_fields(custom_fields, ignore_validate=True, update=True)
 

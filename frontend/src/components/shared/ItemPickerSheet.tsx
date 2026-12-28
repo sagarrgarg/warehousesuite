@@ -16,6 +16,8 @@ interface Props {
 	title: string
 	hint?: string
 	powProfileName: string
+	/** Endpoint that lists the items to choose from. */
+	itemsApi?: string
 	initial?: PickedItem | null
 	defaultQty?: string
 	preferUom?: string
@@ -26,13 +28,13 @@ interface Props {
 }
 
 /** Choose an item, its unit and a quantity. */
-export default function ItemPickerSheet({ title, hint, powProfileName, initial, defaultQty = '', preferUom, exclude, onPick, onRemove, onClose }: Props) {
+export default function ItemPickerSheet({ title, hint, powProfileName, itemsApi = API.getDispatchItems, initial, defaultQty = '', preferUom, exclude, onPick, onRemove, onClose }: Props) {
 	const [query, setQuery] = useState('')
 	const [code, setCode] = useState(initial?.item_code ?? '')
 	const [qty, setQty] = useState(initial?.qty ?? defaultQty)
 	const [uom, setUom] = useState(initial?.uom ?? '')
 
-	const { data, error, isLoading } = useFrappeGetCall<{ message: DropdownItem[] }>(API.getDispatchItems, { pow_profile: powProfileName })
+	const { data, error, isLoading } = useFrappeGetCall<{ message: DropdownItem[] }>(itemsApi, { pow_profile: powProfileName })
 	const { data: uomData } = useFrappeGetCall<{ message: { uoms: string[]; stock_uom: string } }>(
 		API.getItemUoms, code ? { item_code: code } : undefined, code ? undefined : null,
 	)
@@ -79,9 +81,9 @@ export default function ItemPickerSheet({ title, hint, powProfileName, initial, 
 										<span className="block text-sm font-semibold text-slate-900 dark:text-white">{i.item_name}</span>
 										{i.item_name !== i.item_code && <span className="block text-xs text-slate-500">{i.item_code}</span>}
 									</span>
-									<span className={`text-xs tabular-nums shrink-0 ${i.stock_qty > 0 ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-400'}`}>
+									{i.stock_qty !== undefined && <span className={`text-xs tabular-nums shrink-0 ${i.stock_qty > 0 ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-400'}`}>
 										{i.stock_qty > 0 ? `${i.stock_qty} ${i.stock_uom}` : 'no stock'}
-									</span>
+									</span>}
 								</button>
 							))}
 						</div>
@@ -93,7 +95,7 @@ export default function ItemPickerSheet({ title, hint, powProfileName, initial, 
 							<button type="button" onClick={() => { setCode(''); setUom('') }} className="h-11 px-2 text-sm font-semibold text-blue-700 dark:text-blue-400 touch-manipulation">Other item</button>
 						</div>
 						<div className="flex gap-2">
-							<label className="flex-1 text-xs text-slate-600 dark:text-slate-300">Quantity loaded
+							<label className="flex-1 text-xs text-slate-600 dark:text-slate-300">Quantity
 								<input inputMode="decimal" value={qty} onFocus={e => e.target.select()} onChange={e => setQty(e.target.value.replace(',', '.').replace(/[^0-9.]/g, ''))} className="mt-1 w-full h-12 px-3 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-lg font-bold tabular-nums text-slate-900 dark:text-white" />
 							</label>
 							<label className="w-32 text-xs text-slate-600 dark:text-slate-300">Unit
